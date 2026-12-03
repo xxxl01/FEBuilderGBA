@@ -1,0 +1,5 @@
+work/fe8u/out.gba
+work/fe8u/merged.jsonl
+__pycache__/
+*.pyc
+work/**/*.rej
