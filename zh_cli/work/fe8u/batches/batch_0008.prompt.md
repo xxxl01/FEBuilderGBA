@@ -171,20 +171,17 @@ Inventory	物品	统一用“物品”，不用“背包”
 unit / character	人物	统一用“人物”，不用“角色”“单位”
 ```
 
-## 待翻译条目（共 15 条）
+## 待翻译条目（共 12 条）
 
-#08a5 [1段] P What do you need?
-#08a6 [1段] P Anything else?
-#08a7 [1段] P Anything else?
-#08a8 [1段] P Any other requests?
-#08a9 [1段] P What do you want to sell?
-#08aa [1段] P What are you selling?
-#08ab [1段] P What would you sell?
-#08ac [1段] N You've got nothing to sell!
-#08ad [1段] N You have nothing to sell.
-#08ae [1段] N You've got nothing to sell!
-#08af [1段] P Selling anything else?
-#08b0 [1段] P Anything else to sell?
-#08b1 [1段] P What else are you selling?
-#08b2 [1段] N You don't have the money!
-#08b3 [1段] N You're short of funds.
+#08fe [1段] D ⟨000A0010@0164000A⟩ Do you want to quit?
+#08ff [1段] D ⟨000A⟩ Next time, choose Resume Chapter to finish this battle.
+#0900 [2段] D ⟨000D0010@0108000D⟩ Here I come, Tana! ¶ Triangle attack!
+#0901 [2段] D ⟨000D0010@012C000D⟩ I know we can do this! ¶ Triangle attack!
+#0902 [2段] D ⟨000D0010@012B000D⟩ Behold, the secret strike of Frelia's pegasus knights! ¶ Triangle attack!
+#0903 [9段] D ⟨00090010@0151000F0010@016A000F0080@000E000C⟩ Your Majesty, I bear bad news. ¶ ⟨0015000C⟩ The castle gate has been breached. ¶ Emperor Vigarde's forces are within the castle walls. ¶ ⟨0009⟩ I understand. ¶ ⟨000C⟩ The garrison has fallen. ¶ We've lost contact with Prince Ephraim and can expect no aid from his men. ¶ Your Majesty, what are we to do? ¶ ⟨0009⟩ ...What else can we do? ¶ Order your men to lay down their arms.
+#0904 [19段] D ⟨00090010@0151000C0010@0102000C0080@000D000B⟩ Father... ¶ ⟨0009⟩ Eirika. ¶ Are you wearing the bracelet I gave you? ¶ ⟨000B⟩ Yes, I have it right here. ¶ ⟨0009⟩ Good. ¶ ⟨00150009⟩ Seth. ¶ ⟨000D0010@0104000D⟩ Yes, Your Majesty? ¶ ⟨0009⟩ Take Eirika and head for Frelia. ¶ King Hayden is an honorable man. I trust he will keep you safe. ¶ ⟨000D⟩ Understood. ¶ And what of Your Majesty? ¶ ⟨0009⟩ Me? I shall remain here. ¶ We have long held Grado among our dearest allies, yet now, they attack? ¶ I must know why. ¶ ⟨00150009⟩ Am I somehow responsible for this? Have I erred in my leadership? ¶ Renais is mine to guide... How could I have failed her so? ¶ ⟨001C000B0080@000D000B⟩ Father, you can't stay! You mustn't! ¶ If you remain behind, then so shall I! ¶ ⟨0009⟩ Go now, Seth! Ride! Take her to safety!
+#0905 [2段] D ⟨000B0010@0102000D0010@0104000B⟩ Father! ¶ ⟨001C000D⟩ Forgive me, Your Highness.
+#0906 [1段] D ⟨00090010@01510009⟩ Ephraim, Eirika... You must survive.
+#0907 [5段] D ⟨000C0010@010400090010@01060009⟩ General Seth! ¶ ⟨000C⟩ Franz, ride ahead and bring word of our coming to Frelia. ¶ A single rider has better odds of passing unseen by Grado's men. ¶ Convey to the throne all that has happened here and petition for reinforcements. ¶ ⟨0009⟩ U-understood!
+#0908 [2段] D ⟨00090010@0104000C0010@01020009⟩ Princess Eirika, we must-- ¶ Quickly! Behind me!
+#0909 [4段] D ⟨00080010@0102000A0010@0104000C0010@0142000C⟩ You there, with the girl. Tell me, would that be the wayward princess of Renais? ¶ Well, this must be my lucky day. ¶ You're a dead man. The wench goes with me. ¶ ⟨000A⟩ Never!

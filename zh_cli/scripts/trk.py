@@ -93,7 +93,7 @@ def cmd_batch(a):
     for f in glob.glob(os.path.join(a.out, "batch_*.prompt.md")):
         for m in re.finditer(r"^#([0-9a-f]{4}) ", open(f, encoding="utf-8").read(), re.M): pend.add(int(m.group(1), 16))
     todo = [r for r in rows if translatable(r) and r["id"] not in done and r["id"] not in pend
-            and a.min_id <= r["id"] <= a.max_id]
+            and a.min_id <= r["id"] <= a.max_id and (not a.kind or runs_of(r["src"])[0] in a.kind)]
     todo.sort(key=lambda r: (-(r["id"] >= 0x800), r["id"]))   # story/dialogue first, UI strings after
     instr = open(INSTR, encoding="utf-8").read()
     gl = load_glossary(a.glossary)
@@ -165,6 +165,7 @@ if __name__ == "__main__":
     s.add_argument("--size", type=int, default=25); s.add_argument("--count", type=int, default=1)
     s.add_argument("--glossary", default=os.path.join(HERE, "..", "glossary", "fe8u.tsv"))
     s.add_argument("--min-id", type=lambda x: int(x, 0), default=0); s.add_argument("--max-id", type=lambda x: int(x, 0), default=1 << 30)
+    s.add_argument("--kind", default="", help="only these kinds, e.g. D or DN (D=dialogue, N=narration/tutorial, P=short UI text)")
     s.set_defaults(f=cmd_batch)
     s = sp.add_parser("check"); s.add_argument("src"); s.add_argument("reply"); s.set_defaults(f=cmd_check)
     s = sp.add_parser("accept"); s.add_argument("src"); s.add_argument("dir"); s.add_argument("reply"); s.set_defaults(f=cmd_accept)
