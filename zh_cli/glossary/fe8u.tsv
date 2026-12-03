@@ -112,3 +112,5 @@ Sound Room	音乐室	系统菜单
 Traveler	旅人	同行者，救出或交接对象
 Treasure	宝物	宝箱中的道具（不可丢弃、出售）
 Ballista	大弩	攻城武器
+Inventory	物品	统一用“物品”，不用“背包”
+unit / character	人物	统一用“人物”，不用“角色”“单位”
