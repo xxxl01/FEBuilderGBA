@@ -140,8 +140,9 @@ def cmd_accept(a):
         else: good.append(ln)
     os.makedirs(a.dir, exist_ok=True)
     if good:
-        n = len(glob.glob(os.path.join(a.dir, "acc_*.txt"))) + 1
-        open(os.path.join(a.dir, "acc_%04d.txt" % n), "w", encoding="utf-8").write("\n".join(good) + "\n")
+        stem = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.splitext(os.path.basename(a.reply))[0])
+        name = os.path.join(a.dir, "acc_%s.txt" % stem)      # unique per reply file -> no git conflicts between sessions
+        open(name, "a" if os.path.exists(name) else "w", encoding="utf-8").write("\n".join(good) + "\n")
     if rej: open(a.reply + ".rej", "w", encoding="utf-8").write("\n".join(rej) + "\n")
     print("accepted %d, rejected %d%s" % (len(good), len(rej), " -> " + a.reply + ".rej (请让模型只重翻这些)" if rej else ""))
 
