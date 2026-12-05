@@ -57,29 +57,44 @@ def width(txt):
         if m: i+=len(m.group()); continue
         w+=cw(txt[i]); i+=1
     return w
-NOHEAD=set("，。、！？；：）」』”’…—～·%")
-NOTAIL=set("（「『“‘")
+NOHEAD=set("，。、！？；：）」』”’》〉】〕…—～·%")
+NOTAIL=set("（「『“‘《〈【〔")
+WRAP_TOKEN = re.compile(r"@0080@[0-9A-F]{4}|@[0-9A-F]{4}|……|——|.", re.S)
+
 def wrap(txt,maxw):
-    toks=[]; i=0
-    while i<len(txt):
-        m=re.match(r"@0080@[0-9A-F]{4}|@[0-9A-F]{4}",txt[i:])
-        toks.append(m.group() if m else txt[i]); i+=len(toks[-1])
-    lines=[]; cur=[]; w=0
-    for t in toks:
-        tw=width(t)
-        if w+tw>maxw and cur:
-            # kinsoku: closing punct must not start a line -> pull previous char down
-            if t in NOHEAD and len(cur)>1 and not cur[-1].startswith("@"):
-                prev=cur.pop(); lines.append("".join(cur)); cur=[prev]; w=width(prev)
-            else:
-                lines.append("".join(cur)); cur=[]; w=0
-            if cur and cur[-1] in NOTAIL: pass
-        if cur==[] and w==0 and t==" ": continue
-        cur.append(t); w+=tw
-    if cur: lines.append("".join(cur))
-    # opening punct must not end a line
-    for i in range(len(lines)-1):
-        if lines[i] and lines[i][-1] in NOTAIL: lines[i+1]=lines[i][-1]+lines[i+1]; lines[i]=lines[i][:-1]
+    chunks = []
+    controls = ""
+    previous = ""
+    for token in WRAP_TOKEN.findall(txt):
+        if token.startswith("@") and len(token) > 1:
+            controls += token
+            continue
+        if chunks and (token[0] in NOHEAD or previous in NOTAIL):
+            chunks[-1] += controls + token
+        else:
+            chunks.append(controls + token)
+        previous = token[-1]
+        controls = ""
+    if controls:
+        if chunks:
+            chunks[-1] += controls
+        else:
+            chunks.append(controls)
+
+    lines = []
+    line = ""
+    line_width = 0
+    for chunk in chunks:
+        chunk_width = width(chunk)
+        if line and line_width + chunk_width > maxw:
+            lines.append(line)
+            line = ""
+            line_width = 0
+        if line or chunk != " ":
+            line += chunk
+            line_width += chunk_width
+    if line:
+        lines.append(line)
     return lines
 def assemble(src,runs,limits=None):
     items=parse(src); k=kind_of(items)

@@ -80,7 +80,6 @@ emu/shot.sh out.gba "wait 600; press START 5; wait 200; shot a"
 - 图片里的文字：标题画面、章节标题图、主菜单图标字（需要改图）。
 - 菜单/状态界面的排版和宽度调整（`check` 只看对话行宽，不知道每个场景的框宽）。
 - 战斗中的技能/特殊文本、改版自带的额外文本（需要按改版逐个看）。
-- 字体美化：现在是 Unifont 的 1bit 点阵，字小的话可以换更好的 12/16px 像素字体。
 - UTF-8 路线（`DrawUTF8` 补丁）未接入。
 
 ## 仓库布局（多人 / 多模型协作都靠这些文件，不依赖任何会话上下文）
@@ -117,3 +116,15 @@ git add work/fe8u/accepted && git commit && git push                         # �
 - `work/fe8u/project.tbl`（字符→码位表）构建后会生成；要提交，才能保证多人构建码位一致。
 - 模拟器验证：`gcc -O2 -o emu/gbashot emu/gbashot.c -lmgba`（需 libmgba-dev），`emu/story.sh work/fe8u/out.gba 400`。
 - 已知未做：开场黑屏序章文字（不在文本表内）、图片文字、ROM 内嵌 C 字符串。
+
+### 已验收对白的润色
+
+润色批次同时列出原文和现译。可以按 ID 范围或文本类型分批，回复格式和验收规则沿用首译的格式。`accept --review` 把通过验收的改动写到 `accepted/reviewed/`，构建时优先采用这里的译文。
+
+```bash
+python3 -I scripts/trk.py batch work/fe8u/src.jsonl work/fe8u/accepted work/fe8u/review --review --kind D
+python3 -I scripts/trk.py accept work/fe8u/src.jsonl work/fe8u/accepted reply.txt --review
+./build.sh
+```
+
+`build.sh` 默认用文泉驿正黑点阵版绘制汉字，并启用 `--pixel-punctuation` 生成常用中文标点。标点保留原有全角码位。省略号和破折号使用紧凑字宽，成对排版。

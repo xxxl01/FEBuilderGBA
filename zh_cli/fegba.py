@@ -364,6 +364,28 @@ def apply_bin_patch(rom, pdir, alloc, log):
 # --------------------------------------------------------------------------- fonts
 FONT_NODE = 72  # next(4) code(1) width(1) 0 0 + 64 bytes 16x16 @2bpp
 
+# Pixel positions in a 12px Chinese character cell, relative to the top of the hanzi.
+# The underlying punctuation characters and their .tbl mappings are unchanged.
+PIXEL_PUNCTUATION = {
+    "！": (7, 1, ("#", "#", "#", "#", "#", "#", "#", ".", ".", "#")),
+    "？": (5, 1, (".###.", "#...#", "....#", "...#.", "..#..", "..#..", "..#..", ".....", ".....", "..#..")),
+    "。": (1, 8, (".#.", "#.#", ".#.")),
+    "，": (1, 8, (".##", "..#", ".#.")),
+    "、": (1, 8, ("#..", ".#.", "..#")),
+    "：": (2, 4, ("#", ".", ".", ".", "#")),
+    "；": (1, 4, ("..#", "...", "...", "...", ".##", "..#", ".#.")),
+    "…": (1, 6, ("#..#..#",)),
+    "—": (0, 6, ("#########",)),
+    "“": (6, 0, (".#..#.", "#..#..", "##.##.")),
+    "”": (1, 0, ("##.##.", ".#..#.", "#..#..")),
+    "‘": (9, 0, (".#", "#.", "##")),
+    "’": (1, 0, ("##", ".#", "#.")),
+    "（": (7, 0, ("..##", ".#..", ".#..", "#...", "#...", "#...", "#...", "#...", ".#..", ".#..", "..##")),
+    "）": (1, 0, ("##..", "..#.", "..#.", "...#", "...#", "...#", "...#", "...#", "..#.", "..#.", "##..")),
+    "《": (6, 1, ("...#.#", "..#.#.", ".#.#..", "#.#...", ".#.#..", "..#.#.", "...#.#")),
+    "》": (0, 1, ("#.#...", ".#.#..", "..#.#.", "...#.#", "..#.#.", ".#.#..", "#.#...")),
+}
+
 
 def glyph_to_bytes(px):
     """px: 16x16 values 0..3 -> 64 bytes (row-major, 4 px per byte, px0 in low bits)"""
@@ -382,15 +404,39 @@ def bytes_to_glyph(b):
 
 
 class GlyphRenderer:
-    def __init__(self, path, size=16, index=0, dx=0, dy=0, ink=3, threshold=128, width=16, shadow=0):
+    def __init__(self, path, size=16, index=0, dx=0, dy=0, ink=3, threshold=128, width=16, shadow=0,
+                 pixel_punctuation=False):
         from PIL import ImageFont
         self.font = ImageFont.truetype(path, size, index=index)
         self.dx, self.dy, self.ink, self.th, self.width, self.shadow = dx, dy, ink, threshold, width, shadow
+        self.punctuation = PIXEL_PUNCTUATION if pixel_punctuation else {}
 
     def render(self, ch):
         from PIL import Image, ImageDraw
         im = Image.new("L", (16, 16), 0)
-        ImageDraw.Draw(im).text((self.dx, self.dy), ch, font=self.font, fill=255)
+        shape = self.punctuation.get(ch)
+        advance = self.width
+        if shape:
+            x, y, rows = shape
+            cell_width = 9 if ch in "…—" else 12
+            advance = max(1, round(self.width * cell_width / 12))
+            mask = Image.new("L", (cell_width, 12), 0)
+            for row_index, row in enumerate(rows):
+                for col_index, pixel in enumerate(row):
+                    if pixel == "#":
+                        mask.putpixel((x + col_index, y + row_index), 255)
+            height = min(16, self.font.size)
+            top = max(0, min(self.font.getbbox("国")[1], 16 - height))
+            target = (min(16, advance), height)
+            resampling = getattr(Image, "Resampling", Image)
+            if target[0] < cell_width or target[1] < 12:
+                # Preserve single-pixel strokes when shrinking a punctuation glyph.
+                mask = mask.resize(target, resampling.BOX).point(lambda value: 255 if value else 0)
+            elif target != mask.size:
+                mask = mask.resize(target, resampling.NEAREST)
+            im.paste(mask, (self.dx, self.dy + top))
+        else:
+            ImageDraw.Draw(im).text((self.dx, self.dy), ch, font=self.font, fill=255)
         px = [[self.ink if im.getpixel((x, y)) >= self.th else 0 for x in range(16)] for y in range(16)]
         if self.shadow:   # drop shadow: colour index `shadow` one pixel right/below every ink pixel (only on empty cells)
             sh = [row[:] for row in px]
@@ -400,7 +446,7 @@ class GlyphRenderer:
                         for ox, oy in ((1, 0), (0, 1), (1, 1)):
                             if sh[y + oy][x + ox] == 0: sh[y + oy][x + ox] = self.shadow
             px = sh
-        return px, self.width
+        return px, advance
 
 
 def font_table_slot(top, trail):
@@ -552,7 +598,8 @@ def build_rom(rom_path, rows, out_path, config, tbl_path=None, font_cfg=None, lo
     if enc:
         fc = font_cfg or {}
         rend = GlyphRenderer(fc.get("path"), fc.get("size", 16), fc.get("index", 0), fc.get("dx", 0), fc.get("dy", 0),
-                             width=fc.get("width", 16), shadow=fc.get("shadow", 0))
+                             width=fc.get("width", 16), shadow=fc.get("shadow", 0),
+                             pixel_punctuation=fc.get("pixel_punctuation", False))
         need = sorted(enc.items(), key=lambda kv: kv[1])
         for name, top in (("serif", rom.g["font_serif"]), ("item", rom.g["font_item"])):
             added = skipped = 0
@@ -573,7 +620,8 @@ def build_rom(rom_path, rows, out_path, config, tbl_path=None, font_cfg=None, lo
 
 def cmd_build(a):
     rows = load_jsonl(a.text)
-    fc = dict(path=a.font, size=a.size, index=a.font_index, dx=a.dx, dy=a.dy, width=a.width, shadow=a.shadow)
+    fc = dict(path=a.font, size=a.size, index=a.font_index, dx=a.dx, dy=a.dy, width=a.width, shadow=a.shadow,
+              pixel_punctuation=a.pixel_punctuation)
     rom, enc, errors = build_rom(a.rom, rows, a.out, a.config, a.tbl, fc)
     for tid, msg in errors:
         print("  ! text 0x%04X: %s" % (tid, msg))
@@ -628,6 +676,7 @@ def main():
     p.add_argument("--size", type=int, default=16); p.add_argument("--font-index", type=int, default=0)
     p.add_argument("--dx", type=int, default=0); p.add_argument("--dy", type=int, default=0)
     p.add_argument("--shadow", type=int, default=0, help="palette index (1-2) for a drop shadow under the glyph; 0 = none")
+    p.add_argument("--pixel-punctuation", action="store_true", help="use pixel glyphs for common Chinese punctuation")
     p.add_argument("--width", type=int, default=16, help="glyph advance in px (12 suits 12px fonts; text lines are laid out in this width)")
     p.set_defaults(f=cmd_build)
     p = sp.add_parser("check"); p.add_argument("rom_out"); p.add_argument("text")

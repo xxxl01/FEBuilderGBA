@@ -69,7 +69,9 @@ def validate(row, runs):
 
 def accepted_ids(d):
     ids = {}
-    for f in sorted(glob.glob(os.path.join(d, "*.txt"))):
+    drafts = sorted(glob.glob(os.path.join(d, "*.txt")))
+    reviews = sorted(glob.glob(os.path.join(d, "reviewed", "*.txt")))
+    for f in drafts + reviews:
         r, _ = parse_reply(f)
         for tid, (ln, rs) in r.items(): ids[tid] = rs
     return ids
@@ -89,15 +91,18 @@ def load_glossary(path):
 def cmd_batch(a):
     rows = load(a.src); done = accepted_ids(a.dir) if os.path.isdir(a.dir) else {}
     os.makedirs(a.out, exist_ok=True)
+    prefix = "review" if a.review else "batch"
+    prompts = glob.glob(os.path.join(a.out, prefix + "_*.prompt.md"))
     pend = set()
-    for f in glob.glob(os.path.join(a.out, "batch_*.prompt.md")):
+    for f in prompts:
         for m in re.finditer(r"^#([0-9a-f]{4}) ", open(f, encoding="utf-8").read(), re.M): pend.add(int(m.group(1), 16))
-    todo = [r for r in rows if translatable(r) and r["id"] not in done and r["id"] not in pend
+    todo = [r for r in rows if translatable(r) and (r["id"] in done) == a.review and r["id"] not in pend
             and a.min_id <= r["id"] <= a.max_id and (not a.kind or runs_of(r["src"])[0] in a.kind)]
     todo.sort(key=lambda r: (-(r["id"] >= 0x800), r["id"]))   # story/dialogue first, UI strings after
     instr = open(INSTR, encoding="utf-8").read()
     gl = load_glossary(a.glossary)
-    n0 = len(glob.glob(os.path.join(a.out, "batch_*.prompt.md")))
+    n0 = max((int(m.group(1)) for path in prompts
+              if (m := re.fullmatch(prefix + r"_(\d+)\.prompt\.md", os.path.basename(path)))), default=0)
     made = 0
     for b in range(a.count):
         chunk = todo[b * a.size:(b + 1) * a.size]
@@ -111,7 +116,9 @@ def cmd_batch(a):
             ln = buf.getvalue().rstrip("\n").replace("@0093", "“").replace("@0094", "”")
             head, _, body = ln.partition(" ")
             lines.append("%s [%d段] %s" % (head, len(rs), body))
-        name = os.path.join(a.out, "batch_%04d.prompt.md" % (n0 + b + 1))
+            if a.review:
+                lines.append("现译 " + " ¶ ".join(done[r["id"]]))
+        name = os.path.join(a.out, "%s_%04d.prompt.md" % (prefix, n0 + b + 1))
         with open(name, "w", encoding="utf-8") as f:
             f.write(instr.rstrip() + "\n\n## 术语表（必须遵守）\n\n```\n" + gl + "```\n\n## 待翻译条目（共 %d 条）\n\n" % len(chunk))
             f.write("\n".join(lines) + "\n")
@@ -133,15 +140,22 @@ def cmd_check(a):
 def cmd_accept(a):
     byid = {r["id"]: r for r in load(a.src)}
     rep, bad = parse_reply(a.reply); good = []; rej = []
+    done = accepted_ids(a.dir) if a.review else None
     for tid, (ln, runs) in rep.items():
         if tid not in byid: rej.append(ln); continue
+        if done is not None:
+            if tid not in done:
+                print("! #%04x 还没有已验收译文" % tid); rej.append(ln); continue
+            if runs == done[tid]:
+                continue
         p = validate(byid[tid], runs)
         if p: print("! #%04x %s" % (tid, "; ".join(p))); rej.append(ln)
         else: good.append(ln)
-    os.makedirs(a.dir, exist_ok=True)
+    dest = os.path.join(a.dir, "reviewed") if a.review else a.dir
+    os.makedirs(dest, exist_ok=True)
     if good:
         stem = re.sub(r"[^A-Za-z0-9_-]", "_", os.path.splitext(os.path.basename(a.reply))[0])
-        name = os.path.join(a.dir, "acc_%s.txt" % stem)      # unique per reply file -> no git conflicts between sessions
+        name = os.path.join(dest, "acc_%s.txt" % stem)      # unique per reply file -> no git conflicts between sessions
         open(name, "a" if os.path.exists(name) else "w", encoding="utf-8").write("\n".join(good) + "\n")
     if rej: open(a.reply + ".rej", "w", encoding="utf-8").write("\n".join(rej) + "\n")
     print("accepted %d, rejected %d%s" % (len(good), len(rej), " -> " + a.reply + ".rej (请让模型只重翻这些)" if rej else ""))
@@ -166,8 +180,11 @@ if __name__ == "__main__":
     s.add_argument("--glossary", default=os.path.join(HERE, "..", "glossary", "fe8u.tsv"))
     s.add_argument("--min-id", type=lambda x: int(x, 0), default=0); s.add_argument("--max-id", type=lambda x: int(x, 0), default=1 << 30)
     s.add_argument("--kind", default="", help="only these kinds, e.g. D or DN (D=dialogue, N=narration/tutorial, P=short UI text)")
+    s.add_argument("--review", action="store_true", help="batch accepted entries with both source and current translation")
     s.set_defaults(f=cmd_batch)
     s = sp.add_parser("check"); s.add_argument("src"); s.add_argument("reply"); s.set_defaults(f=cmd_check)
-    s = sp.add_parser("accept"); s.add_argument("src"); s.add_argument("dir"); s.add_argument("reply"); s.set_defaults(f=cmd_accept)
+    s = sp.add_parser("accept"); s.add_argument("src"); s.add_argument("dir"); s.add_argument("reply")
+    s.add_argument("--review", action="store_true", help="apply reviewed translations to already accepted entries")
+    s.set_defaults(f=cmd_accept)
     s = sp.add_parser("merge"); s.add_argument("src"); s.add_argument("dir"); s.add_argument("out"); s.set_defaults(f=cmd_merge)
     a = ap.parse_args(); sys.exit(1 if a.f(a) else 0)
