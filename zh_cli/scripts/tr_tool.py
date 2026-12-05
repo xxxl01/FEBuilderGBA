@@ -31,12 +31,23 @@ def kind_of(items):
     if any(c in POS or v.startswith("@0010@") for (k,v),c in zip([i for i in items if i[0]=="c"],codes)): return "D"
     if any(c in PAGE or c=="0002" for c in codes): return "N"
     return "P"
+PTAIL=re.compile(r"(?:@001[89AB])+$")
+def p_split(src):
+    """short UI text -> (lines the translator sees, tail codes to re-append, tail_is_own_line).
+    Yes/No prompt codes (@0018/@0019/@001A/@001B) at the end are structural, not translatable."""
+    ls=[re.sub(r"@(001F|0016|0017)","",l).strip() for l in src.split("@0001")]
+    tail=""; own=False
+    if ls and PTAIL.fullmatch(ls[-1]) and len(ls)>1: tail=ls.pop(); own=True
+    else:
+        m=PTAIL.search(ls[-1]) if ls else None
+        if m: tail=m.group(); ls[-1]=ls[-1][:m.start()].strip()
+    return ls,tail,own
 def show(src_rows, ids):
     for r in src_rows:
         if r["id"] not in ids: continue
         items=parse(r["src"]); k=kind_of(items)
         if k=="P":
-            lines=[re.sub(r"@(001F|0016|0017)","",l).strip() for l in r["src"].split("@0001")]
+            lines=p_split(r["src"])[0]
             print("#%04x P %s"%(r["id"]," ¶ ".join(lines))); continue
         out=[]; pend=[]; first=True
         for it in items:
@@ -99,10 +110,9 @@ def wrap(txt,maxw):
 def assemble(src,runs,limits=None):
     items=parse(src); k=kind_of(items)
     if k=="P":
-        lines=[l for l in re.split(r"@0001",src)]
+        lines,tail,own=p_split(src)
         if len(runs)!=len(lines): return None,"P: need %d runs, got %d"%(len(lines),len(runs))
-        tail="@001F" if False else ""
-        return "@0001".join(runs),None
+        return "@0001".join(runs)+(("@0001" if own else "")+tail),None
     nrun=sum(1 for i in items if i[0]=="r")
     if len(runs)!=nrun: return None,"need %d runs, got %d"%(nrun,len(runs))
     W=14 if k=="D" else 16

@@ -29,8 +29,7 @@ def runs_of(src):
     """-> (kind, list of source runs as the worker sees them)"""
     items = T.parse(src); k = T.kind_of(items)
     if k == "P":
-        lines = [re.sub(r"@(001F|0016|0017)", "", l).strip() for l in src.split("@0001")]
-        return k, lines
+        return k, T.p_split(src)[0]
     return k, [v for t, v in items if t == "r"]
 
 def translatable(r):
@@ -55,7 +54,8 @@ def validate(row, runs):
     if len(runs) != len(srcruns):
         return ["需要 %d 个片段，实际 %d 个（片段之间用 ' ¶ ' 分隔）" % (len(srcruns), len(runs))]
     for i, (a, b) in enumerate(zip(srcruns, runs)):
-        if not b: p.append("第%d个片段为空" % (i + 1)); continue
+        if not b and a: p.append("第%d个片段为空" % (i + 1)); continue
+        if not b: continue
         ta = sorted(INLINE_TOK.findall(a)); tb = sorted(INLINE_TOK.findall(b))
         if ta != tb: p.append("第%d个片段的内嵌控制码不一致：原文 %s，译文 %s" % (i + 1, ta, tb))
         if re.search(r"@[0-9A-F]{4}", INLINE_TOK.sub("", b)) or "⟨" in b or "⟩" in b:
