@@ -128,3 +128,5 @@ python3 -I scripts/trk.py accept work/fe8u/src.jsonl work/fe8u/accepted reply.tx
 ```
 
 `build.sh` 默认用文泉驿正黑点阵版绘制汉字，并启用 `--pixel-punctuation` 生成常用中文标点。标点保留原有全角码位。省略号和破折号使用紧凑字宽，成对排版。
+
+FE8U 的 `--system-outline` 单独生成系统字库，字面用索引 2，描边用索引 3。默认菜单调色板会将它们显示为白字加深色边，其他文本状态仍由游戏选择原来的颜色。

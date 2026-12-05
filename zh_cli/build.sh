@@ -15,5 +15,5 @@ W=work/fe8u
 FONTX="${FONTX:---shadow 1}"   # 额外字体参数；默认浅灰阴影（--shadow 1），要关闭阴影：FONTX=" " ./build.sh
 python3 -I scripts/trk.py merge $W/src.jsonl $W/accepted $W/merged.jsonl
 python3 -I fegba.py build roms/FE8U.gba $W/merged.jsonl $W/out.gba --tbl $W/project.tbl \
-  --font $FONT --font-index $IDX --size 12 --width 12 --dy 0 --pixel-punctuation $FONTX
+  --font $FONT --font-index $IDX --size 12 --width 12 --dy 0 --pixel-punctuation --system-outline $FONTX
 python3 -I fegba.py check $W/out.gba $W/merged.jsonl --tbl $W/project.tbl --max-width 193 | tail -3
