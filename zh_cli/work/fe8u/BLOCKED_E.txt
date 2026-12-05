@@ -1,0 +1,24 @@
+# zh_cli P 类 0x476 及以后：未能入库的条目（共 19 条）
+# 原因：trk.py 的 validate 不允许 (a) 空片段（061b/061c 的空行），(b) 译文中出现 @0018/@0019/@001A/@001B 这类控制码。
+# 这些控制码是引擎的等待/选择提示，不能丢弃，也不能改写。需要修改 validate（对纯控制码片段原样放行）后再翻。
+# 格式：编号  原文（译文留空，保持英文原样）
+
+#061b Here is the information shown if@0001you choose the strategic@0001combat information window:@0001@0001HP: Unit's remaining HP.@0001MT: Amount of damage the@0001equipped weapon inflicts.@001F@0001HIT: Chance an attack will land.@0001CRIT: Chance the weapon will@0001land a critical blow.@001F
+#061c Here is the information shown if@0001you choose the detailed@001F@0001combat information window:@0001@0001HP: Unit's remaining HP.@0001ATK: Amount of damage your@0001attack will inflict.@0001DEF: Amount of damage enemy@001F@0001attacks will be reduced by.@001F@0001HIT: Chance an attack will land.@0001CRIT: Chance the weapon will land@001F@0001a critical blow.@0001AS: The speed of each unit's@0001attack, which determines how@0001many attacks each unit makes.@001F
+#084b Throw away @001F@0080@0022?@001F@0001@0019
+#089d Do you need anything else?@0001@001A
+#089e Anything else for you?@0001@001A
+#089f Well? Anything else for you?@0001@001A
+#08a0 Do you need anything else?@0001@001B
+#08a1 Can I do anything else for you?@001F@0001@001B
+#08a2 Is there anything else you need?@0001@001B
+#08b5 How does @001F@0080@0005 gold@001F@0001sound to you?@001F@0018
+#08b6 That's worth @001F@0080@0005 gold.@0001Is that all right?@0018
+#08b7 That is worth @0080@0005 gold.@0001Is that acceptable?@001F@0018
+#08d2 Would you like to wager@001F@0001@0080@0005 gold?@0018
+#08fc Retreat?        @0001@0019
+#08fd Proceed to next floor?@0001@0018
+#0b5d Do you want Eirika to change@0001classes now?@0001@0018
+#0b5e Do you want Ephraim to change@001F@0001classes now?@0001@0018
+#0c17 Will you go with Eirika?@0001@0018
+#0c18 Will you go with Ephraim?@001F@0001@0018
