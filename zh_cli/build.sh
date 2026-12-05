@@ -12,7 +12,7 @@ for i in range(6):
 [ -n "$IDX" ] || { echo "找不到 WenQuanYi Zen Hei Sharp 字体 (apt install fonts-wqy-zenhei)"; exit 1; }
 cd "$(dirname "$0")"
 W=work/fe8u
-FONTX="${FONTX:-}"   # 额外字体参数，如 FONTX="--shadow 1"
+FONTX="${FONTX:---shadow 1}"   # 额外字体参数；默认浅灰阴影（--shadow 1），要关闭阴影：FONTX=" " ./build.sh
 python3 -I scripts/trk.py merge $W/src.jsonl $W/accepted $W/merged.jsonl
 python3 -I fegba.py build roms/FE8U.gba $W/merged.jsonl $W/out.gba --tbl $W/project.tbl \
   --font $FONT --font-index $IDX --size 12 --width 12 --dy 0 $FONTX
