@@ -114,7 +114,8 @@ def read_units(emu, names):
                 lv=u[8], exp=u[9], hp=u[0x13], max_hp=u[0x12],
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
                 items=[dict(id=i_, name=names.item(i_), uses=n) for i_, n in items if i_],
-                mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
+                mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D],
+                con=names.rom.u8(cls - 0x08000000 + 0x11) + names.rom.u8(char - 0x08000000 + 0x13) + struct.unpack_from("b", u, 0x1A)[0], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
                 tag=side[0].upper() + str(u[0x0B] & 0x3F),  # the slot: a later reinforcement can reuse it
                 boss=bool(names.rom.u32(char - 0x08000000 + 0x28) & 0x8000),
@@ -207,6 +208,7 @@ def act(a, game):
     """Run a semantic command. Returns True if the game advanced and the session should be saved."""
     from actions import changes, runs
     game.then = getattr(a, "then", None)
+    game.send = getattr(a, "send", None)
     if a.command == "range":
         u, tiles, targets, threats, heals = game.range(a.unit)
         danger = {t for hit in threats.values() for t in hit}
@@ -318,6 +320,9 @@ def build_parser():
     for cmd in ("use", "visit", "chest", "door", "talk", "rescue", "drop", "trade"):
         sub.choices[cmd].add_argument("--then", type=tile, metavar="X,Y",
                                       help="mounted units: move here with the movement left afterwards")
+    for cmd in ("chest", "visit"):
+        sub.choices[cmd].add_argument("--send", metavar="ITEM",
+                                      help="if the inventory is full, send this to the convoy instead of the new item")
     sub.add_parser("end", help="end your turn and play until your next one")
     p = sub.add_parser("run", help="let the game run")
     p.add_argument("frames", type=int)

@@ -65,6 +65,20 @@ def strike(h):
     return f"{h['dmg']}{'x' + str(h['hits']) if h['hits'] > 1 else ''} hit{h['hit']}" + (f" crit{h['crit']}" if h["crit"] else "")
 
 
+def incoming(game, s, u, threats, tile, skip=None, weapon=None):
+    """(enemy tags that can reach the tile, the most they could take off u there)."""
+    enemies = {o["tag"]: o for o in s["units"] if o["side"] == "enemy"}
+    tags = [tag for tag, hit in threats.items() if tile in hit and tag != skip]
+    if weapon:  # attacking equips it
+        u = dict(u, items=sorted(u["items"], key=lambda i: i["name"] != weapon))
+    return tags, sum(game.damage(enemies[t], u) for t in tags)
+
+
+def warning(tags, total, u):
+    text = f"{' '.join(tags)} (up to {total} damage"
+    return text + (", CAN KILL YOU)" if total >= u["hp"] else ")")
+
+
 def plan(game, s, u, tiles, threats):
     """Which forecasts to ask for: every enemy in reach, every weapon, from the best tile for it."""
     out = []
@@ -88,20 +102,20 @@ def plan(game, s, u, tiles, threats):
     return out
 
 
-def attacks(planned, threats):
+def attacks(game, s, u, planned, threats):
     """One line per enemy in reach, from the cached forecasts."""
     lines = {}
     for key, e, weapon, tile in planned:
         f = _forecasts.get(key)
         if f is None:
             continue
-        exposed = [tag for tag, hit in threats.items() if tile in hit and tag != e["tag"]]
+        exposed, total = incoming(game, s, u, threats, tile, skip=e["tag"], weapon=weapon)
         text = f"{weapon} from {tile[0]},{tile[1]}: {strike(f['attack'])}"
         if f["attack"]["dmg"] * f["attack"]["hits"] >= e["hp"]:
             text += " CAN KILL"
         text += f", back {strike(f['counter'])}" if f["counter"] else ", no counter"
         if exposed:
-            text += f", then in reach of {' '.join(exposed)}"
+            text += f", then in reach of {warning(exposed, total, u)}"
         lines.setdefault((e["tag"], e["hp"]), []).append(text)
     return [f"attack {tag} (HP {hp}): " + " / ".join(texts) for (tag, hp), texts in lines.items()]
 
@@ -117,7 +131,7 @@ def options(game, s, u, tiles, planned, threats):
     near = lambda o, lo, hi: [t for t in tiles if lo <= abs(t[0] - o["x"]) + abs(t[1] - o["y"]) <= hi]
     safest = lambda spots: min(spots, key=lambda t: (t in danger, abs(t[0] - u["x"]) + abs(t[1] - u["y"])))
     where = lambda t: f"{t[0]},{t[1]}"
-    out = attacks(planned, threats)
+    out = attacks(game, s, u, planned, threats)
     other = []
     for item in u["items"]:
         if item["id"] in HEALING:
@@ -136,10 +150,11 @@ def options(game, s, u, tiles, planned, threats):
         other.append(f"drop {u['carrying']}")
     if other:
         out.append("also: " + "; ".join(dict.fromkeys(other)))
-    out.append(f"move {runs(tiles, danger)}")
-    here = [tag for tag, hit in threats.items() if (u["x"], u["y"]) in hit]
+    deadly = {t for t in tiles if incoming(game, s, u, threats, t)[1] >= u["hp"]}
+    out.append(f"move {runs(tiles, danger, deadly)}")
+    here, total = incoming(game, s, u, threats, (u["x"], u["y"]))
     if here:
-        out.append(f"IN DANGER where it stands: {' '.join(here)}")
+        out.append(f"IN DANGER where it stands: {warning(here, total, u)}")
     return out
 
 
@@ -156,7 +171,7 @@ def situation(game, level="full"):
     if not waiting:
         return "\n".join(out)
     todo = [u for u in s["units"] if u["side"] == "player" and not u["acted"]]
-    out.append("Units that can still act (on move rows, ! marks tiles an enemy can attack next turn):"
+    out.append("Units that can still act (on move rows, ! marks tiles an enemy can attack next turn, !! tiles where those enemies together can kill):"
                if todo else "No unit can act; use end_turn.")
     threats = game.threats(s)
     snapshot = os.path.join(tempfile.mkdtemp(), "idle.ss")

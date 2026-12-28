@@ -31,17 +31,17 @@ class ActionError(Exception):
     pass
 
 
-def runs(tiles, mark=frozenset()):
+def runs(tiles, mark=frozenset(), deadly=frozenset()):
     """Tiles as compact rows: "y3: 0-4 6! | y4: 1-2". A run followed by ! is within enemy reach."""
     rows = {}
     for x, y in sorted(tiles, key=lambda t: (t[1], t[0])):
         row = rows.setdefault(y, [])
-        flag = (x, y) in mark
+        flag = "!!" if (x, y) in deadly else "!" if (x, y) in mark else ""
         if row and row[-1][1] == x - 1 and row[-1][2] == flag:
             row[-1][1] = x
         else:
             row.append([x, x, flag])
-    text = lambda a, b, f: (str(a) if a == b else f"{a}-{b}") + ("!" if f else "")
+    text = lambda a, b, f: (str(a) if a == b else f"{a}-{b}") + f
     return " | ".join(f"y{y}: " + " ".join(text(*r) for r in row) for y, row in rows.items()) or "nowhere"
 
 
@@ -50,6 +50,7 @@ class Game:
         self.emu, self.names = emu, names
         self.then = None          # where to go with the movement left after an action (mounted units)
         self.stayed = False
+        self.send = None          # item to hand to the convoy when a sixth one arrives (default: the new one)
         self.battles = []         # fights the other sides start while we wait
         self.last_action = None
 
@@ -141,6 +142,8 @@ class Game:
             if closed >= 20:  # ~10 s without the map engine: game over, or the chapter's ending
                 return False
             step = self.player_step()
+            if step != IDLE and tick % 4 == 0 and self.send_to_convoy():
+                continue
             selecting = selecting + 1 if step == SELECTING else 0
             self.watch()
             if selecting >= 12:
@@ -157,6 +160,23 @@ class Game:
                     self.emu.press("START" if tick % 4 == 1 and not closed else "B", 0)
             self.run(30)
         return False
+
+    def send_to_convoy(self):
+        """A sixth item: the game lists all six and one of them has to go to the convoy."""
+        m = self.menu()
+        if not m or len(m[1]) != 6:
+            return False
+        slot = 5
+        if self.send:
+            u = next((u for u in read_units(self.emu, self.names) if u["id"] == self.emu.read(R.action + 0x0C, 1)[0]), None)
+            have = [i["name"].lower() for i in u["items"]] if u else []
+            if self.send.lower() not in have:
+                raise ActionError(f"cannot send '{self.send}'; the unit holds: {', '.join(have)}")
+            slot, self.send = have.index(self.send.lower()), None
+        print("inventory full: " + ("the new item" if slot == 5 else "the chosen item") + " went to the convoy")
+        self.choose(slot=slot)
+        self.run(60)
+        return True
 
     def move_after(self):
         if self.then:
@@ -179,6 +199,9 @@ class Game:
         d = self.emu.read(R.action, 0x12)
         now = (d[0x0C], d[0x0D], d[0x11])
         if now == self.last_action:
+            return
+        # the record is filled field by field: take it only once the battle itself names the same two units
+        if d[0x11] == 2 and (self.emu.read(R.battle_actor + 0x0B, 1)[0], self.emu.read(R.battle_target + 0x0B, 1)[0]) != now[:2]:
             return
         self.last_action = now
         if d[0x11] != 2 or d[0x0C] < 0x40:  # not a fight, or one of ours (already reported by the command)
@@ -474,6 +497,38 @@ class Game:
                     heapq.heappush(todo, (nd, nx, ny))
         return set(best)
 
+    def triangle(self, attacker_kind, defender):
+        """+1 / -1 attack from the weapon triangle against the weapon the defender holds."""
+        held = next((i for i in defender["items"] if self.weapon_range(i)), None)
+        if not held:
+            return 0
+        kind = self.names.rom.u8(self.names.items + held["id"] * 36 + 7)
+        beats = {0: 2, 2: 1, 1: 0, 5: 6, 6: 7, 7: 5}  # sword>axe>lance>sword, anima>light>dark>anima
+        return 1 if beats.get(attacker_kind) == kind else -1 if beats.get(kind) == attacker_kind else 0
+
+    def damage(self, e, u):
+        """The most e can take off u in one fight if every blow lands (no crits, triangle or terrain)."""
+        rom, worst = self.names.rom, 0
+        for item in e["items"]:
+            if not self.weapon_range(item):
+                continue
+            at = self.names.items + item["id"] * 36
+            kind, might, weight = rom.u8(at + 7), rom.u8(at + 0x15), rom.u8(at + 0x17)
+            effective = rom.u32(at + 0x10)
+            if effective:
+                p = effective - 0x08000000
+                while rom.u8(p):
+                    if rom.u8(p) == u["class_id"]:
+                        might *= 3
+                        break
+                    p += 1
+            magic = kind in (5, 6, 7)
+            blow = max(0, e["str"] + might + self.triangle(kind, u) - (u["res"] if magic else u["deff"]))
+            mine = min((rom.u8(self.names.items + i["id"] * 36 + 0x17) for i in u["items"] if self.weapon_range(i)), default=0)
+            speed = e["spd"] - max(0, weight - e["con"]) - (u["spd"] - max(0, mine - u["con"]))
+            worst = max(worst, blow * (2 if speed >= 4 else 1))
+        return worst
+
     def threats(self, s):
         """{enemy tag: tiles it could attack next enemy phase, assuming it may move}.
 
@@ -596,8 +651,10 @@ class Game:
             if not match:
                 raise ActionError(f"{weapon} cannot reach {e['tag']} from {src}; usable: {', '.join(usable)}")
             slot = match[0]
-        else:
-            slot = slots[0]
+        else:  # the first listed weapon that reaches from there
+            d = abs(src[0] - e["x"]) + abs(src[1] - e["y"])
+            ranges = {i: self.weapon_range(u["items"][i]) for i in slots}
+            slot = next((i for i in slots if ranges[i] and ranges[i][0] <= d <= ranges[i][1]), slots[0])
         self.choose(slot=slot)
         in_forecast = lambda: any(n == "BKSEL" for n, *_ in self.procs())
         self.until(in_forecast, "the battle forecast")
@@ -716,6 +773,11 @@ def changes(before, after):
     out = []
     for tag, u in old.items():
         v = None if tag in replaced else now.get(tag)
+        if v is None and u["side"] == "npc":
+            joined = next((o for o in after["units"] if o["side"] == "player" and o["name"] == u["name"]), None)
+            if joined:
+                out.append(f"{u['name']} joined your side as {joined['tag']}")
+                continue
         if v is None and any(o["carrying"] == u["name"] for o in now.values()):
             continue  # picked up, reported on the carrier
         if v is None:
@@ -735,7 +797,8 @@ def changes(before, after):
         if (u["lv"], u["exp"]) != (v["lv"], v["exp"]) and u["side"] == "player":
             out.append(f"{tag} {u['name']} Lv{v['lv']} Exp {v['exp']}")
     out += [f"{t} {v['name']} appeared at ({v['x']},{v['y']})" + (" (a new unit reusing the tag)" if t in replaced else "")
-            for t, v in now.items() if t not in old or t in replaced]
+            for t, v in now.items() if (t not in old or t in replaced)
+            and not (v["side"] == "player" and any(u["side"] == "npc" and u["name"] == v["name"] for u in old.values()))]
     out.append(f"now: turn {after['turn']}, {after['phase']} phase; still to act: "
                + (", ".join(u["tag"] for u in after["units"] if u["side"] == "player" and not u["acted"]) or "none"))
     return out

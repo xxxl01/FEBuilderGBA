@@ -22,7 +22,8 @@ TARGET = ("target", "string", "target unit tag, e.g. E1", True)
 FROM = ("from", "string", "tile to act from, X,Y; chosen automatically if omitted", False)
 AT = ("at", "string", "tile to move to first, X,Y", False)
 THEN = ("then", "string", "mounted units only: X,Y to move to afterwards with the movement left", False)
-FLAGS = {"then": "--then", "from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff", "to": "--to", "item": "--item"}
+SEND = ("send", "string", "if the unit's 5 slots are full: item to send to the convoy (default: the new one)", False)
+FLAGS = {"send": "--send", "then": "--then", "from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff", "to": "--to", "item": "--item"}
 
 # tool name -> (command line verb, description, parameters)
 TOOLS = {
@@ -49,8 +50,8 @@ TOOLS = {
     "trade": ("trade", "Move items between adjacent allies, then wait.",
               [UNIT, TARGET, ("give", "array", "item names to give", False),
                ("take", "array", "item names to take", False), FROM, THEN]),
-    "visit": ("visit", "Visit a village or house.", [UNIT, AT, THEN]),
-    "chest": ("chest", "Open a chest.", [UNIT, AT, THEN]),
+    "visit": ("visit", "Visit a village or house.", [UNIT, AT, SEND, THEN]),
+    "chest": ("chest", "Open a chest.", [UNIT, AT, SEND, THEN]),
     "door": ("door", "Open a door.", [UNIT, AT, THEN]),
     "screenshot": ("shot", "Picture of the screen, only for when STATUS says the board cannot describe it.", []),
     "press": ("press", "Raw buttons (A B START SELECT UP DOWN LEFT RIGHT L R), only for unexpected prompts.",
