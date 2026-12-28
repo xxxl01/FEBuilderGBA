@@ -6,15 +6,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, "..", "zh_cli"))
 import fegba  # ROM text decoder
 
+from versions import PROFILES, R, TERRAIN_KINDS, use
+
 KEYS = {k: 1 << i for i, k in enumerate("A B SELECT START RIGHT LEFT UP DOWN R L".split())}
 
-# RAM addresses, FE8U only (see FEBuilderGBA/ROMFE8U.cs)
-PLAY_ST = 0x0202BCF0      # +0x0D fog radius, +0x0F phase, +0x10 turn
-CURSOR = 0x0202BCC4       # s16 x, s16 y
-MAP_SIZE = 0x0202E4D4     # u16 width, u16 height
-MAP_TERRAIN = 0x0202E4DC  # u8** rows
-MAP_FOG = 0x0202E4E8      # u8** rows, 0 = not visible
-ARMIES = {"player": (0x0202BE4C, 62), "enemy": (0x0202CFBC, 50), "npc": (0x0202DDCC, 20)}
+ARMY_SIZES = {"player": 62, "enemy": 50, "npc": 20}
+TBL_DIR = os.path.join(HERE, "..", "FEBuilderGBA", "bin", "Debug", "config", "translate")
 UNIT_SIZE = 0x48
 PHASES = {0x00: "player", 0x40: "npc", 0x80: "enemy"}
 ACTED, DEAD, NOT_DEPLOYED, RESCUING, RESCUED = 2, 4, 8, 16, 32  # unit state bits
@@ -48,22 +45,44 @@ class Emu:
 class Names:
     def __init__(self, rom_path):
         self.rom = fegba.Rom(rom_path)
-        if self.rom.code != "BE8E":
-            sys.exit("only FE8U (BE8E) is supported")
-        self.items = self.rom.p32(0x177C0)
-        self.terrains = self.rom.p32(0x1A254)
+        if self.rom.code not in PROFILES:
+            sys.exit(f"unsupported ROM {self.rom.code}; supported: {', '.join(PROFILES)}")
+        use(self.rom.code)
+        self.decode = None
+        if R.tbl:  # translated ROMs draw their own character set; FEBuilderGBA ships the code tables
+            table = fegba.load_tbl_file(os.path.join(TBL_DIR, R.tbl))
+            self.decode = {code: ch for ch, code in table.items()}
+        self.items = self.rom.p32(R.item_table)
+        self.terrains = self.rom.p32(R.terrain_names)
 
     def text(self, tid):
         b = self.rom.text_bytes(tid)
-        if b is None:
-            return f"text:{tid:#x}"
-        return re.sub(r"@[0-9A-F]{4}", "", fegba.bytes_to_str(b)).strip()
+        return f"text:{tid:#x}" if b is None else self.chars(b)
+
+    def chars(self, b):
+        if self.decode is None:
+            return re.sub(r"@[0-9A-F]{4}", "", fegba.bytes_to_str(b)).strip()
+        out, i = [], 0
+        while i < len(b):
+            if b[i] >= 0x81 and i + 1 < len(b):
+                pair = (b[i], b[i + 1])
+                out.append(self.decode.get(pair) or bytes(pair).decode("shift_jis", "replace"))
+                i += 2
+            else:
+                if b[i] >= 0x20:
+                    out.append(chr(b[i]))
+                i += 1
+        return "".join(out).strip()
 
     def rom_name(self, ptr):  # character / class struct: u16 name text id at +0
         return self.text(self.rom.u16(ptr - 0x08000000))
 
     def item(self, iid): return self.text(self.rom.u16(self.items + iid * 36))
-    def terrain(self, tid): return self.text(self.rom.u16(self.terrains + tid * 2))
+    def terrain(self, tid):
+        if not R.tbl:
+            return self.text(self.rom.u16(self.terrains + tid * 2))
+        at = self.rom.p32(self.terrains + tid * 4)  # Japanese-based ROMs keep plain strings here
+        return self.chars(bytes(self.rom.d[at:self.rom.d.index(0, at)]))
 
 
 def read_rows(emu, addr, w, h):
@@ -73,7 +92,8 @@ def read_rows(emu, addr, w, h):
 
 def read_units(emu, names):
     units = []
-    for side, (base, count) in ARMIES.items():
+    for side, base in (("player", R.players), ("enemy", R.enemies), ("npc", R.npcs)):
+        count = ARMY_SIZES[side]
         data = emu.read(base, count * UNIT_SIZE)
         for i in range(count):
             u = data[i * UNIT_SIZE:(i + 1) * UNIT_SIZE]
@@ -95,30 +115,31 @@ def read_units(emu, names):
 
 
 def read_state(emu, names):
-    w, h = struct.unpack("<HH", emu.read(MAP_SIZE, 4))
-    if not (0 < w <= 64 and 0 < h <= 64) or not 0x02000000 <= emu.u32(MAP_TERRAIN) < 0x02040000:
+    w, h = struct.unpack("<HH", emu.read(R.map_size, 4))
+    if not (0 < w <= 64 and 0 < h <= 64) or not 0x02000000 <= emu.u32(R.map_terrain) < 0x02040000:
         return None  # no map loaded
     from actions import Game
     if not Game(emu, names).map_open():
         return None  # title screen etc.: RAM still holds the last map
-    play = emu.read(PLAY_ST, 0x14)
-    terrain = read_rows(emu, MAP_TERRAIN, w, h)
+    play = emu.read(R.play_st, 0x14)
+    terrain = read_rows(emu, R.map_terrain, w, h)
     everyone = read_units(emu, names)
     for u in everyone:
         u["carrying"] = next((o["name"] for o in everyone if o["id"] == u["carried_id"]), None)
     units = [u for u in everyone if not u["rescued"] and u["x"] >= 0]  # HIDDEN is also set on the selected unit
     if play[0x0D]:  # fog of war: only report what the player can see
-        fog = read_rows(emu, MAP_FOG, w, h)
+        fog = read_rows(emu, R.map_fog, w, h)
         units = [u for u in units if u["side"] == "player" or fog[u["y"]][u["x"]]]
     return dict(chapter=play[0x0E], turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
                 fog=bool(play[0x0D]), width=w, height=h,
-                cursor=list(struct.unpack("<hh", emu.read(CURSOR, 4))),
-                terrain=terrain, terrain_names={t: names.terrain(t) or "unnamed" for t in sorted({c for r in terrain for c in r})},
+                cursor=list(struct.unpack("<hh", emu.read(R.cursor, 4))),
+                terrain=terrain, terrain_kinds={t: TERRAIN_KINDS.get(t, "") for t in sorted({c for r in terrain for c in r})},
+                terrain_names={t: names.terrain(t) or "unnamed" for t in sorted({c for r in terrain for c in r})},
                 units=units)
 
 
 # one map character per terrain name; anything not listed is shown as '?'
-SYMBOLS = {"Plain": ".", "Road": "=", "Forest": "T", "Thicket": "%", "Mountain": "^", "Peak": "M",
+SYMBOLS = {"Plains": ".", "Road": "=", "Forest": "T", "Thicket": "%", "Mountain": "^", "Peak": "M",
            "River": "~", "Sea": "W", "Lake": "w", "Bridge": "H", "Fort": "F", "Gate": "G", "Throne": "K",
            "Village": "V", "House": "h", "Armory": "a", "Vendor": "v", "Wall": "#", "Cliff": "X",
            "Floor": "_", "Pillar": "I", "Door": "D", "Stairs": "S", "Sand": ",", "Desert": ":", "Chest": "C"}
@@ -138,7 +159,7 @@ def render(s):
         cells = []
         for x, t in enumerate(row):
             name = s["terrain_names"][t]
-            sym = SYMBOLS.get(name, "?")
+            sym = SYMBOLS.get(s["terrain_kinds"][t], "?")
             used.setdefault(sym, set()).add(name)
             cells.append(tags.get((x, y), sym).ljust(3))
         out.append(f"{y:>3} " + "".join(cells).rstrip())
@@ -208,8 +229,8 @@ def act(a, game):
 
 def main():
     ap = argparse.ArgumentParser(prog="fe", description=__doc__)
-    ap.add_argument("--rom", default=os.path.join(HERE, "..", "zh_cli", "roms", "FE8U.gba"))
-    ap.add_argument("--session", default=os.path.join(HERE, "session.ss"))
+    ap.add_argument("--rom", default=os.environ.get("FE_ROM") or os.path.join(HERE, "..", "zh_cli", "roms", "FE8U.gba"))
+    ap.add_argument("--session", help="savestate file (default: one per game)")
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("new", help="power on, start a new game, stop early in the opening")
     p.add_argument("--mode", choices=["easy", "normal", "hard"], default="normal", help="easy forces the tutorial")
@@ -271,10 +292,11 @@ def main():
     a = ap.parse_args()
 
     names = Names(a.rom)
+    a.session = a.session or os.path.join(HERE, "session.ss" if names.rom.code == "BE8E" else f"session-{names.rom.code}.ss")
     emu = Emu(a.rom)
     if a.command == "new":
         emu.cmd("run 500")
-        for key, wait in [("START", 300), ("START", 200), ("START", 120), ("A", 120), ("A", 120)]:
+        for key, wait in R.to_modes:
             emu.press(key, wait)
         for _ in range({"easy": 0, "normal": 1, "hard": 2}[a.mode]):
             emu.press("DOWN", 20)

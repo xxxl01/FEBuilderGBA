@@ -6,13 +6,11 @@ so a failed step (ActionError) leaves the game exactly as it was.
 import heapq
 import struct
 
-from fe import CURSOR, MAP_SIZE, read_rows, read_state
+from fe import read_rows, read_state
+from versions import COMMANDS, R
 
 PROC_POOL, PROC_SIZE, PROC_COUNT = 0x02024E68, 0x6C, 64
-MAP_MOVEMENT = 0x0202E4E0                       # u8** rows, valid while a unit is selected; 0xFF = unreachable
-CONFIG_ANIMATION = 0x0202BCF0 + 0x42          # bits 1-2: 1 means battle animations are off
-BATTLE_ACTOR, BATTLE_TARGET = 0x0203A4EC, 0x0203A56C
-TARGET_SELECT_SCRIPT = 0x085B655C              # map target picker (rescue, talk, trade, drop, staves)
+CONFIG_ANIMATION = 0x42                         # offset in PlaySt; bits 1-2: 1 means battle animations are off
 # label index of the running instruction inside the E_PLAYERPHASE proc script (observed)
 IDLE, SELECTING = 16, 25
 
@@ -68,7 +66,9 @@ class Game:
                 idef = self.emu.u32(ip + 0x30)
                 if not 0x08000000 <= idef < 0x0A000000:
                     break
-                text = self.names.text(self.names.rom.u16(idef - 0x08000000 + 4))
+                rom, at = self.names.rom, idef - 0x08000000
+                # weapon/item list entries have no message; commands are told apart by id, not by their text
+                text = COMMANDS.get(rom.u8(at + 9), "other") if rom.u16(at + 4) else ""
                 items.append((text, self.emu.read(ip + 0x3C, 1)[0]))
             labels = [l for l, _ in items]
             if items and len(items) == p[0x60] and (label in labels if label else not any(labels)):
@@ -76,7 +76,7 @@ class Game:
         return None
 
     def cursor(self):
-        return tuple(struct.unpack("<hh", self.emu.read(CURSOR, 4)))
+        return tuple(struct.unpack("<hh", self.emu.read(R.cursor, 4)))
 
     def state(self):
         s = read_state(self.emu, self.names)
@@ -168,7 +168,7 @@ class Game:
 
     def reachable(self, s, u):
         """Tiles the selected unit can end its move on (call after select)."""
-        move = read_rows(self.emu, MAP_MOVEMENT, s["width"], s["height"])
+        move = read_rows(self.emu, R.map_movement, s["width"], s["height"])
         taken = {(o["x"], o["y"]) for o in s["units"] if o["tag"] != u["tag"]}
         return [(x, y) for y, row in enumerate(move) for x, v in enumerate(row) if v < 0x78 and (x, y) not in taken]
 
@@ -197,7 +197,7 @@ class Game:
         """In the map target picker, cycle until wanted(x, y, unit index) is true, then confirm."""
         def current():
             for _, start, _, _, p in self.procs():
-                if start == TARGET_SELECT_SCRIPT:
+                if start == R.target_select:
                     entry = struct.unpack_from("<I", p, 0x30)[0]
                     return tuple(struct.unpack("<bbB", self.emu.read(entry, 3)))
 
@@ -259,7 +259,7 @@ class Game:
         if dest is None:
             kinds = {"Visit": ("Village", "House"), "Chest": ("Chest",), "Door": ("Door",)}[command]
             places = {(x, y) for y, row in enumerate(s["terrain"]) for x, t in enumerate(row)
-                      if s["terrain_names"][t] in kinds}
+                      if s["terrain_kinds"][t] in kinds}
             self.select(u)
             beside = 1 if command == "Door" else 0
             spots = [t for t in self.reachable(s, u)
@@ -417,7 +417,7 @@ class Game:
         if dest is None:
             self.select(u)
             spots = [(x, y) for x, y in self.reachable(s, u)
-                     if s["terrain_names"][s["terrain"][y][x]] in ("Gate", "Throne")]
+                     if s["terrain_kinds"][s["terrain"][y][x]] in ("Gate", "Throne")]
             self.emu.press("B", 30)
             self.ready()
             if not spots:
@@ -482,7 +482,7 @@ class Game:
         self.until(in_forecast, "the battle forecast")
         self.run(20)
         for _ in range(12):
-            if self.emu.read(BATTLE_TARGET + 0x0B, 1)[0] == e["id"]:
+            if self.emu.read(R.battle_target + 0x0B, 1)[0] == e["id"]:
                 break
             self.emu.press("RIGHT", 20)
         else:
@@ -504,12 +504,12 @@ class Game:
             raise ActionError(f"{u['tag']} cannot get into range of {e['tag']} this turn")
         good = {"Forest", "Fort", "Gate", "Throne", "Pillar", "Mountain"}
         return min(spots, key=lambda t: (any(lo <= dist(t) <= hi for lo, hi in foe),
-                                         s["terrain_names"][s["terrain"][t[1]][t[0]]] not in good,
+                                         s["terrain_kinds"][s["terrain"][t[1]][t[0]]] not in good,
                                          abs(t[0] - u["x"]) + abs(t[1] - u["y"])))
 
     def forecast(self, u, e, weapon, src):
         sides = []
-        for addr in (BATTLE_ACTOR, BATTLE_TARGET):
+        for addr in (R.battle_actor, R.battle_target):
             b = self.emu.read(addr, 0x70)
             atk, dfn, spd, _, _, hit, _, _, crit = struct.unpack_from("<9h", b, 0x5A)
             sides.append(dict(atk=atk, dfn=dfn, spd=spd, hit=hit, crit=crit,
@@ -527,14 +527,14 @@ class Game:
         s = self.state()
         taken = {(u["x"], u["y"]) for u in s["units"]}
         cx, cy = self.cursor()
-        w, h = struct.unpack("<HH", self.emu.read(MAP_SIZE, 4))
+        w, h = struct.unpack("<HH", self.emu.read(R.map_size, 4))
         spot = min(((x, y) for y in range(h) for x in range(w) if (x, y) not in taken),
                    key=lambda t: abs(t[0] - cx) + abs(t[1] - cy))
         self.goto(*spot)
         self.emu.press("A", 30)
 
     def animations_off(self):
-        return (self.emu.read(CONFIG_ANIMATION, 1)[0] >> 1) & 3 == 1
+        return (self.emu.read(R.play_st + CONFIG_ANIMATION, 1)[0] >> 1) & 3 == 1
 
     def configure(self):
         """Through the game's own Options screen: battle animations off, fast game and text speed."""

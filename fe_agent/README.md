@@ -1,4 +1,4 @@
-# fe_agent — 用命令行玩 FE8U（原型）
+# fe_agent — 用命令行玩 FE8（原型）
 
 让 AI 不靠看图就能知道战场状态：无界面模拟器（libmgba）直接读游戏内存，打印成文本。
 
@@ -41,8 +41,19 @@ gcc -O2 -o gbaserv gbaserv.c -lmgba
 
 其他命令：`press A B UP ...`（按键）、`run 600`（让游戏跑若干帧）、`shot screen.png`（截图）。
 
-默认 ROM 是 `../zh_cli/roms/FE8U.gba`（`--rom` 可改），进度存在 `session.ss`（`--session` 可改）。
-`new` 会覆盖已有进度。
+默认 ROM 是 `../zh_cli/roms/FE8U.gba`。换 ROM 用 `--rom 路径` 或环境变量 `FE_ROM`：
+
+```bash
+export FE_ROM=/path/to/FE8_chinese.gba
+./fe.py new
+./fe.py skip
+./fe.py state
+```
+
+支持美版 `BE8E`，以及日版底 `BE8J` 的汉化版（汉字用 `FEBuilderGBA/bin/Debug/config/translate/zh_tbl/FE8.tbl` 解码；
+没有翻译过的日版原版没测过）。版本差异集中在 `versions.py`。命令里的道具名、单位名用游戏里显示的文字。
+
+进度按版本分开存（美版 `session.ss`，日版底 `session-BE8J.ss`，`--session` 可改）。`new` 会覆盖已有进度。
 
 ## state 输出
 
@@ -61,5 +72,6 @@ gcc -O2 -o gbaserv gbaserv.c -lmgba
 - `chest`、`door` 写了但没跑过（前三关没有宝箱和门）。
 - 商店、竞技场、运输队、盗取、舞蹈/演奏、变身。
 - 对话中的选项、升职选择、道具栏满时的丢弃等弹窗（需要用 `press` / `shot` 处理）。
-- 原版 FE8U 以外的 ROM。
+- FE8 以外的作品，以及改了内存布局或系统的改版。
+- 汉化版上跑过：移动、攻击、待机、结束回合、用道具（仅被拒绝的情况）、占领、访问、交换、救出、放下；法杖和对话只在美版跑过。
 - 迷雾过滤只按代码逻辑实现，还没在迷雾章节里测过；`range` 的威胁计算也只考虑看得见的敌人。
