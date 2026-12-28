@@ -21,7 +21,8 @@ UNIT = ("unit", "string", "unit tag from the board, e.g. P2", True)
 TARGET = ("target", "string", "target unit tag, e.g. E1", True)
 FROM = ("from", "string", "tile to act from, X,Y; chosen automatically if omitted", False)
 AT = ("at", "string", "tile to move to first, X,Y", False)
-FLAGS = {"from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff", "to": "--to", "item": "--item"}
+THEN = ("then", "string", "mounted units only: X,Y to move to afterwards with the movement left", False)
+FLAGS = {"then": "--then", "from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff", "to": "--to", "item": "--item"}
 
 # tool name -> (command line verb, description, parameters)
 TOOLS = {
@@ -36,21 +37,21 @@ TOOLS = {
     "move": ("move", "Move a unit and end its action.", [UNIT, ("dest", "string", "X,Y", True)]),
     "wait": ("wait", "End a unit's action where it stands.", [UNIT]),
     "end_turn": ("end", "End the turn; returns when it is your turn again.", []),
-    "use_item": ("use", "Use an item such as a Vulnerary.", [UNIT, ("name", "string", "item name", True), AT]),
+    "use_item": ("use", "Use an item such as a Vulnerary.", [UNIT, ("name", "string", "item name", True), AT, THEN]),
     "staff": ("staff", "Use a staff. Warp needs `to`, Torch only `to`, Fortify no target, Hammerne `item`.",
               [UNIT, ("target", "string", "target unit tag, or door tile X,Y", False),
                ("staff", "string", "staff name", False), FROM, ("to", "string", "X,Y", False),
                ("item", "string", "item to repair", False)]),
     "seize": ("seize", "Move the lord onto the gate or throne and seize it.", [UNIT, AT]),
-    "rescue": ("rescue", "Pick up an adjacent ally.", [UNIT, TARGET, FROM]),
-    "drop": ("drop", "Put the carried unit down.", [UNIT, ("dest", "string", "X,Y", True), FROM]),
-    "talk": ("talk", "Talk to a unit (recruiting).", [UNIT, TARGET, FROM]),
+    "rescue": ("rescue", "Pick up an adjacent ally.", [UNIT, TARGET, FROM, THEN]),
+    "drop": ("drop", "Put the carried unit down.", [UNIT, ("dest", "string", "X,Y", True), FROM, THEN]),
+    "talk": ("talk", "Talk to a unit (recruiting).", [UNIT, TARGET, FROM, THEN]),
     "trade": ("trade", "Move items between adjacent allies, then wait.",
               [UNIT, TARGET, ("give", "array", "item names to give", False),
-               ("take", "array", "item names to take", False), FROM]),
-    "visit": ("visit", "Visit a village or house.", [UNIT, AT]),
-    "chest": ("chest", "Open a chest.", [UNIT, AT]),
-    "door": ("door", "Open a door.", [UNIT, AT]),
+               ("take", "array", "item names to take", False), FROM, THEN]),
+    "visit": ("visit", "Visit a village or house.", [UNIT, AT, THEN]),
+    "chest": ("chest", "Open a chest.", [UNIT, AT, THEN]),
+    "door": ("door", "Open a door.", [UNIT, AT, THEN]),
     "screenshot": ("shot", "Picture of the screen, only for when STATUS says the board cannot describe it.", []),
     "press": ("press", "Raw buttons (A B START SELECT UP DOWN LEFT RIGHT L R), only for unexpected prompts.",
               [("keys", "array", "buttons in order", True)]),
@@ -116,7 +117,7 @@ class Server:
             try:
                 game = Game(self.emu, self.names)
                 self.emu.cmd(f"load {fe.session_path(fe.build_parser().parse_args(self.argv('look', {})), self.names)}")
-                message += "\n\n" + situation(game)
+                message += "\n\n" + situation(game, "brief")
             except BaseException:
                 pass  # no session yet, or the emulator is gone: the error alone is the answer
             if self.emu is not None and self.emu.p.poll() is not None:
@@ -128,8 +129,10 @@ class Server:
         if method == "initialize":
             return {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
                     "serverInfo": {"name": "fe", "version": "0.1"},
-                    "instructions": "Play Fire Emblem 8. Call look (or new_game) first. Every action returns the new "
-                                    "board and each unit's options, so read that instead of calling look again. "
+                    "instructions": "Play Fire Emblem 8. Call look (or new_game) first. An action returns what changed and "
+                                    "what each unit that can still act may do, with the game's own battle forecast; the "
+                                    "map comes with each new turn (or call look). Attack options name a weapon and a tile: "
+                                    "pass them as `weapon` and `from`. Trade and rescue need an adjacent ally. "
                                     "Coordinates are X,Y. The turn ends by itself when every unit has acted."}
         if method == "tools/list":
             tools = []

@@ -115,7 +115,8 @@ def read_units(emu, names):
                 items=[dict(id=i_, name=names.item(i_), uses=n) for i_, n in items if i_],
                 mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
-                tag=side[0].upper() + str(u[0x0B] & 0x3F),  # stable across deaths
+                tag=side[0].upper() + str(u[0x0B] & 0x3F),  # the slot: a later reinforcement can reuse it
+                boss=bool(names.rom.u32(char - 0x08000000 + 0x28) & 0x8000),
                 carried_id=u[0x1B] if state & RESCUING else 0, status=STATUS.get(u[0x30] & 15)))
     return units
 
@@ -140,7 +141,7 @@ def read_state(emu, names):
                 fog=bool(play[0x0D]), width=w, height=h,
                 cursor=list(struct.unpack("<hh", emu.read(R.cursor, 4))),
                 terrain=terrain, terrain_kinds={t: TERRAIN_KINDS.get(t, "") for t in sorted({c for r in terrain for c in r})},
-                terrain_names={t: names.terrain(t) or "unnamed" for t in sorted({c for r in terrain for c in r})},
+                terrain_names={t: names.terrain(t) if any(c.isalnum() for c in names.terrain(t)) else "无" for t in sorted({c for r in terrain for c in r})},
                 units=units)
 
 
@@ -148,17 +149,39 @@ def read_state(emu, names):
 SYMBOLS = {"Plains": ".", "Road": "=", "Forest": "T", "Thicket": "%", "Mountain": "^", "Peak": "M",
            "River": "~", "Sea": "W", "Lake": "w", "Bridge": "H", "Fort": "F", "Gate": "G", "Throne": "K",
            "Village": "V", "House": "h", "Armory": "a", "Vendor": "v", "Wall": "#", "Cliff": "X",
-           "Floor": "_", "Pillar": "I", "Door": "D", "Stairs": "S", "Sand": ",", "Desert": ":", "Chest": "C"}
+           "Floor": "_", "Closed": "x", "EmptyChest": "c", "Ruins": "r", "None": "-", "Pillar": "I", "Door": "D", "Stairs": "S", "Sand": ",", "Desert": ":", "Chest": "C"}
 
 
-def render(s):
+def objective_line(s):
+    parts = [s["objective"]] if s["objective"] else []
+    spots = [f"{x},{y}" for y, row in enumerate(s["terrain"]) for x, t in enumerate(row)
+             if s["terrain_kinds"][t] in ("Gate", "Throne")]
+    if spots:
+        parts.append(f"seize tile: {' '.join(spots)}")
+    bosses = [f"{u['tag']} @({u['x']},{u['y']})" for u in s["units"] if u["boss"] and u["side"] == "enemy"]
+    if bosses:
+        parts.append(f"boss: {' '.join(bosses)}")
+    return "Objective: " + (" | ".join(parts) or "unknown")
+
+
+def unit_line(s, u, stats):
+    items = ", ".join(f"{i['name']}({i['uses']})" for i in u["items"]) or "-"
+    flags = ((" [boss]" if u["boss"] and u["side"] == "enemy" else "") + (f" [{u['status']}]" if u["status"] else "")
+             + (f" [carrying {u['carrying']}]" if u["carrying"] else "") + (" [acted]" if u["acted"] else ""))
+    detail = (f" Lv{u['lv']} Str{u['str']} Skl{u['skl']} Spd{u['spd']} Def{u['deff']} Res{u['res']} Lck{u['lck']} "
+              f"Mov{u['mov']}" if stats else "")
+    return (f"{u['tag']:<4}{u['name']} ({u['cls']}) @({u['x']},{u['y']}) on "
+            f"{s['terrain_names'][s['terrain'][u['y']][u['x']]]} HP {u['hp']}/{u['max_hp']}{detail} | {items}{flags}")
+
+
+def render(s, stats=True):
     tags = {}
     for u in s["units"]:
         tags[(u["x"], u["y"])] = u["tag"]
-    out = [f"Chapter {s['chapter']} | Turn {s['turn']} | {s['phase']} phase | map {s['width']}x{s['height']}"
-           f"{' | fog' if s['fog'] else ''} | cursor {tuple(s['cursor'])}"]
+    out = [f"Chapter {s['chapter']} | Turn {s['turn']} | {s['phase']} phase | "
+           f"map {s['width']}x{s['height']}{' | fog' if s['fog'] else ''}", objective_line(s)]
     if s["turn"] == 0:
-        out.append("(turn 0: opening cutscene, units are scripted actors; run `skip`)")
+        out.append("(turn 0: opening cutscene, units are scripted actors)")
     out.append("    " + "".join(f"{x:<3}" for x in range(s["width"])))
     used = {}
     for y, row in enumerate(s["terrain"]):
@@ -170,12 +193,7 @@ def render(s):
             cells.append(tags.get((x, y), sym).ljust(3))
         out.append(f"{y:>3} " + "".join(cells).rstrip())
     out.append("Terrain: " + "  ".join(f"{k}={'/'.join(sorted(v))}" for k, v in used.items()))
-    for u in s["units"]:
-        items = ", ".join(f"{i['name']}({i['uses']})" for i in u["items"]) or "-"
-        done = (f" [{u['status']}]" if u["status"] else "") + (f" [carrying {u['carrying']}]" if u["carrying"] else "") + (" [acted]" if u["acted"] else "")
-        out.append(f"{u['tag']:<4}{u['name']} ({u['cls']}) @({u['x']},{u['y']}) on "
-                   f"{s['terrain_names'][s['terrain'][u['y']][u['x']]]} HP {u['hp']}/{u['max_hp']} Lv{u['lv']} "
-                   f"Str{u['str']} Skl{u['skl']} Spd{u['spd']} Def{u['deff']} Res{u['res']} Lck{u['lck']} | {items}{done}")
+    out += [unit_line(s, u, stats) for u in s["units"]]
     return "\n".join(out)
 
 
@@ -186,22 +204,21 @@ def tile(text):
 
 def act(a, game):
     """Run a semantic command. Returns True if the game advanced and the session should be saved."""
-    from actions import changes
+    from actions import changes, runs
+    game.then = getattr(a, "then", None)
     if a.command == "range":
         u, tiles, targets, threats, heals = game.range(a.unit)
-        print(f"{u['tag']} {u['name']} at ({u['x']},{u['y']}) can move to: " + " ".join(f"{x},{y}" for x, y in tiles))
+        danger = {t for hit in threats.values() for t in hit}
+        print(f"{u['tag']} {u['name']} at ({u['x']},{u['y']}) can move to (! = an enemy can attack it next turn): "
+              + runs(tiles, danger))
         for tag, spots in targets.items():
-            print(f"can attack {tag} from: " + " ".join(f"{x},{y}" for x, y in spots))
-        if not targets:
-            print("no enemy in reach this turn")
+            print(f"can attack {tag} from: {runs(spots, danger)}")
         for (staff, tag), spots in heals.items():
-            print(f"can use {staff} on {tag} from: " + " ".join(f"{x},{y}" for x, y in spots))
-        safe = [t for t in tiles if not any(t in hit for hit in threats.values())]
-        print("safe from every enemy next turn: " + (" ".join(f"{x},{y}" for x, y in safe) or "none"))
-        for x, y in tiles:
-            by = [tag for tag, hit in threats.items() if (x, y) in hit]
-            if by:
-                print(f"  {x},{y} can be attacked by {' '.join(by)}")
+            print(f"can use {staff} on {tag} from: {runs(spots, danger)}")
+        for tag, hit in threats.items():
+            inside = [t for t in tiles if t in hit]
+            if inside:
+                print(f"  {tag} can attack: {runs(inside)}")
         return False
     if not (a.command == "attack" and a.preview):
         game.configure()
@@ -231,6 +248,8 @@ def act(a, game):
         before = game.end_turn()
     else:
         before = game.wait(a.unit, a.dest if a.command == "move" else None)
+    for line in game.battle_report():
+        print(line)
     print("\n".join(changes(before, read_state(game.emu, game.names))))
     return True
 
@@ -295,6 +314,9 @@ def build_parser():
     p.add_argument("--give", action="append", default=[], metavar="ITEM")
     p.add_argument("--take", action="append", default=[], metavar="ITEM")
     p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
+    for cmd in ("use", "visit", "chest", "door", "talk", "rescue", "drop", "trade"):
+        sub.choices[cmd].add_argument("--then", type=tile, metavar="X,Y",
+                                      help="mounted units: move here with the movement left afterwards")
     sub.add_parser("end", help="end your turn and play until your next one")
     p = sub.add_parser("run", help="let the game run")
     p.add_argument("frames", type=int)
@@ -366,8 +388,15 @@ def execute(a, emu, names):
         emu.cmd(f"load {session}")
 
     save = a.command in ("new", "press", "skip", "run", "next")
+    level = "full" if a.command in ("new", "skip", "next") else "turn"
+    before = read_state(emu, names) if a.command in SEMANTIC else None
     if a.command in SEMANTIC:
         save = act(a, game)
+        after = read_state(emu, names)
+        if before and after and after["chapter"] == before["chapter"]:
+            level = "brief" if after["turn"] == before["turn"] else "turn"
+        else:
+            level = "full"
     elif a.command == "press":
         for k in a.keys:
             emu.press(k, a.wait)
@@ -399,7 +428,7 @@ def execute(a, emu, names):
         emu.cmd(f"save {session}")
     if a.command in SEMANTIC + ("new", "skip", "press", "run", "next") and save:
         print()
-        print(situation(game))  # what the board looks like now, so no separate look is needed
+        print(situation(game, level))  # what things look like now, so no separate look is needed
 
 
 def main():

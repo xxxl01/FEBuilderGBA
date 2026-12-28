@@ -17,10 +17,17 @@ gcc -O2 -o gbaserv gbaserv.c -lmgba
 claude mcp add fe -- python3 $PWD/mcp_server.py      # 汉化版加 -e FE_ROM=/路径/FE8.gba
 ```
 
-AI 不需要另外查状态：每个动作（包括报错时）都直接返回最新局面：胜利条件、地图、双方单位，
-以及每个还能行动的单位这回合能做什么（打谁、站哪、能否回复/占领/访问、哪些格子安全）。
+AI 不需要另外查状态。返回内容分三档：
 
-工具：`new_game` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
+- 动作之后（同一回合内）：发生了什么，以及每个还能行动的单位能做什么；
+- 新回合：另加地图和单位列表（含敌方回合的战斗记录 `fight: …`）；
+- `look`、新章节：另加完整属性。
+
+可做的事里，攻击直接带游戏自己算的预测（武器、站位、伤害、命中、必杀、反击、打完后还会被谁够到）；
+移动范围按行列出，`!` 表示下回合会被敌人够到；胜利条件带占领点和 Boss 位置。
+骑兵/飞行单位用道具、救出、访问等之后还能走，加 `then=X,Y`（攻击和法杖之后不能走）。
+
+工具：`new_game` `next_chapter` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
 `staff` `seize` `rescue` `drop` `talk` `trade` `visit` `chest` `door`，
 兜底用的 `screenshot` `press`（只在返回的 STATUS 说看不懂当前画面时用）。
 命令行和 MCP 走同一套代码、同一个存档。

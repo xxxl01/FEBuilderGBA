@@ -6,7 +6,7 @@ so a failed step (ActionError) leaves the game exactly as it was.
 import heapq
 import struct
 
-from fe import read_rows, read_state
+from fe import read_rows, read_state, read_units
 from versions import COMMANDS, R
 
 PROC_POOL, PROC_SIZE, PROC_COUNT = 0x02024E68, 0x6C, 64
@@ -31,9 +31,27 @@ class ActionError(Exception):
     pass
 
 
+def runs(tiles, mark=frozenset()):
+    """Tiles as compact rows: "y3: 0-4 6! | y4: 1-2". A run followed by ! is within enemy reach."""
+    rows = {}
+    for x, y in sorted(tiles, key=lambda t: (t[1], t[0])):
+        row = rows.setdefault(y, [])
+        flag = (x, y) in mark
+        if row and row[-1][1] == x - 1 and row[-1][2] == flag:
+            row[-1][1] = x
+        else:
+            row.append([x, x, flag])
+    text = lambda a, b, f: (str(a) if a == b else f"{a}-{b}") + ("!" if f else "")
+    return " | ".join(f"y{y}: " + " ".join(text(*r) for r in row) for y, row in rows.items()) or "nowhere"
+
+
 class Game:
     def __init__(self, emu, names):
         self.emu, self.names = emu, names
+        self.then = None          # where to go with the movement left after an action (mounted units)
+        self.stayed = False
+        self.battles = []         # fights the other sides start while we wait
+        self.last_action = None
 
     # ------------------------------------------------------------------ observing
     def procs(self):
@@ -100,7 +118,7 @@ class Game:
         hits = [u for u in s["units"] if ref.lower() in (u["tag"].lower(), u["name"].lower())
                 and (side is None or u["side"] == side)]
         if len(hits) != 1:
-            raise ActionError(f"'{ref}' matches {len(hits)} {side or ''} units; use a tag from `state`")
+            raise ActionError(f"'{ref}' matches {len(hits)} {side or ''} units; use a tag from the board")
         return hits[0]
 
     # ------------------------------------------------------------------ driving
@@ -124,11 +142,10 @@ class Game:
                 return False
             step = self.player_step()
             selecting = selecting + 1 if step == SELECTING else 0
+            self.watch()
             if selecting >= 12:
-                # B cannot leave this: a mounted unit's extra move after using an item etc. Stay where it is.
-                self.emu.press("A", 60)
-                if self.menu("Wait"):
-                    self.choose("Wait")
+                # B cannot leave this: a mounted unit's extra move after using an item etc.
+                self.move_after()
                 selecting = 0
             if step == IDLE:
                 quiet += 1
@@ -141,9 +158,57 @@ class Game:
             self.run(30)
         return False
 
+    def move_after(self):
+        if self.then:
+            s = self.state()
+            move = read_rows(self.emu, R.map_movement, s["width"], s["height"])
+            taken = {(u["x"], u["y"]) for u in s["units"]}
+            left = [(x, y) for y, row in enumerate(move) for x, v in enumerate(row) if v < 0x78 and (x, y) not in taken]
+            if self.then not in left and self.then != self.cursor():
+                raise ActionError(f"cannot move on to {self.then}; with the movement left it can go to: {runs(left)}")
+            self.goto(*self.then)
+            self.then = None
+        else:
+            self.stayed = True
+        self.emu.press("A", 60)
+        if self.menu("Wait"):
+            self.choose("Wait")
+
+    def watch(self):
+        """Note each fight as it starts (the game's action record names both sides)."""
+        d = self.emu.read(R.action, 0x12)
+        now = (d[0x0C], d[0x0D], d[0x11])
+        if now == self.last_action:
+            return
+        self.last_action = now
+        if d[0x11] != 2 or d[0x0C] < 0x40:  # not a fight, or one of ours (already reported by the command)
+            return
+        units = {u["id"]: u for u in read_units(self.emu, self.names)}
+        a, t = units.get(d[0x0C]), units.get(d[0x0D])
+        if a and t:
+            self.battles.append(dict(ids=(d[0x0C], d[0x0D]), a=a, t=t))
+
+    def battle_report(self):
+        """One line per fight, with each side's HP before and after it."""
+        now = {u["id"]: u for u in read_units(self.emu, self.names)}
+        out = []
+        for n, b in enumerate(self.battles):
+            sides = []
+            for key in ("a", "t"):
+                u = b[key]
+                later = next((c[k] for c in self.battles[n + 1:] for k in ("a", "t") if c[k]["id"] == u["id"]), None)
+                after = later or now.get(u["id"])
+                alive = after is not None and after["name"] == u["name"] and after["cls"] == u["cls"]
+                sides.append(f"{u['tag']} {u['name']} " + (
+                    "DIED" if not alive else f"HP {u['hp']}->{after['hp']}" if after["hp"] != u["hp"] else "unhurt"))
+            out.append(f"fight: {b['a']['tag']} attacked {b['t']['tag']} -> {sides[0]}, {sides[1]}")
+        return out
+
     def ready(self):
+        d = self.emu.read(R.action, 0x12)
+        self.last_action = (d[0x0C], d[0x0D], d[0x11])  # what happened before this command is old news
         if self.player_step() != IDLE and not self.settle(60 * 30):
-            raise ActionError("the game is not waiting for a command (cutscene or unknown screen); use `shot`")
+            raise ActionError("the game is not waiting for a command (cutscene or unknown screen); take a screenshot")
 
     def goto(self, x, y):
         for _ in range(200):
@@ -187,23 +252,19 @@ class Game:
     def move_and_open_menu(self, s, u, dest):
         self.select(u)
         if dest not in self.reachable(s, u):
-            raise ActionError(f"{u['tag']} cannot end a move on {dest}; see `range {u['tag']}`")
+            raise ActionError(f"{u['tag']} cannot end a move on {dest}; it can go to: {runs(self.reachable(s, u))}")
         self.goto(*dest)
         self.emu.press("A", 10)
         self.until(lambda: self.player_step() != SELECTING and self.menu("Wait"), "the unit menu")
         self.run(10)
 
     # ------------------------------------------------------------------ item data
-    def weapon_range(self, item_name):
-        rom, base = self.names.rom, self.names.items
-        for iid in range(1, 256):
-            if self.names.item(iid) == item_name:
-                e = base + iid * 36
-                if not rom.u32(e + 8) & 1:  # IA_WEAPON
-                    return None
-                r = rom.u8(e + 0x19)
-                return r >> 4, r & 15
-        return None
+    def weapon_range(self, item):
+        rom, e = self.names.rom, self.names.items + item["id"] * 36
+        if not rom.u32(e + 8) & 1:  # IA_WEAPON
+            return None
+        r = rom.u8(e + 0x19)
+        return r >> 4, r & 15
 
     def pick_target(self, wanted, what):
         """In the map target picker, cycle until wanted(x, y, unit index) is true, then confirm."""
@@ -421,7 +482,7 @@ class Game:
         for e in s["units"]:
             if e["side"] != "enemy":
                 continue
-            ranges = [r for r in (self.weapon_range(i["name"]) for i in e["items"]) if r]
+            ranges = [r for r in (self.weapon_range(i) for i in e["items"]) if r]
             taken = {(o["x"], o["y"]) for o in s["units"] if o["side"] == "enemy" and o is not e}
             hit = set()
             for x, y in self.movement(s, e) - taken:
@@ -440,7 +501,7 @@ class Game:
         u = self.unit(s, ref, "player")
         self.select(u)
         tiles = self.reachable(s, u)
-        ranges = [r for r in (self.weapon_range(i["name"]) for i in u["items"]) if r]
+        ranges = [r for r in (self.weapon_range(i) for i in u["items"]) if r]
         targets = {}
         for e in s["units"]:
             if e["side"] != "enemy":
@@ -555,9 +616,9 @@ class Game:
 
     def pick_source(self, s, u, e, weapon):
         """A reachable tile in weapon range of e: prefer one the target cannot counter, then defensive terrain."""
-        wanted = [i["name"] for i in u["items"] if not weapon or i["name"].lower() == weapon.lower()]
+        wanted = [i for i in u["items"] if not weapon or i["name"].lower() == weapon.lower()]
         ranges = [r for r in map(self.weapon_range, wanted) if r]
-        foe = [r for r in (self.weapon_range(i["name"]) for i in e["items"]) if r]
+        foe = [r for r in (self.weapon_range(i) for i in e["items"]) if r]
         dist = lambda t: abs(t[0] - e["x"]) + abs(t[1] - e["y"])
         spots = [t for t in self.reachable(s, u) if any(lo <= dist(t) <= hi for lo, hi in ranges)]
         if not spots:
@@ -620,15 +681,26 @@ class Game:
         s = self.state()
         self.open_map_menu()
         self.choose("End")
-        self.run(120)
+        for _ in range(8):
+            self.run(15)
+            self.watch()
         self.finish()
         return s
 
     def finish(self, ends_chapter=False):
         self.run(30)
         if not self.settle() and not ends_chapter:
-            print("note: the game did not return to your turn (chapter over, game over, or an unknown prompt); "
-                  "check with `shot`")
+            print("note: the game did not return to your turn (chapter over, game over, or an unknown prompt)")
+        if self.then and not ends_chapter:
+            raise ActionError("the unit has no movement left after that action; leave out 'then'")
+        if self.stayed:
+            print("note: the unit could still move after that; pass then=X,Y to use it")
+
+
+def same_unit(a, b):
+    """A slot's tag can be taken over by a reinforcement after its owner dies."""
+    keys = ("name",) if a["side"] == "player" else ("name", "cls", "lv", "max_hp", "str", "skl", "spd", "deff")
+    return all(a[k] == b[k] for k in keys)
 
 
 def changes(before, after):
@@ -637,12 +709,13 @@ def changes(before, after):
         return ["map closed (chapter ended or game over)"]
     if after["chapter"] != before["chapter"]:
         return [f"chapter {before['chapter']} is over; now on chapter {after['chapter']} "
-                f"({after['width']}x{after['height']} map, turn {after['turn']}). Run `state`."]
+                f"({after['width']}x{after['height']} map, turn {after['turn']})."]
     now = {u["tag"]: u for u in after["units"]}
     old = {u["tag"]: u for u in before["units"]}
+    replaced = {t for t, u in old.items() if t in now and not same_unit(u, now[t])}
     out = []
     for tag, u in old.items():
-        v = now.get(tag)
+        v = None if tag in replaced else now.get(tag)
         if v is None and any(o["carrying"] == u["name"] for o in now.values()):
             continue  # picked up, reported on the carrier
         if v is None:
@@ -661,7 +734,8 @@ def changes(before, after):
             out.append(f"{tag} {u['name']} items: " + (", ".join(f"{i['name']}({i['uses']})" for i in v["items"]) or "-"))
         if (u["lv"], u["exp"]) != (v["lv"], v["exp"]) and u["side"] == "player":
             out.append(f"{tag} {u['name']} Lv{v['lv']} Exp {v['exp']}")
-    out += [f"{t} {v['name']} appeared at ({v['x']},{v['y']})" for t, v in now.items() if t not in old]
+    out += [f"{t} {v['name']} appeared at ({v['x']},{v['y']})" + (" (a new unit reusing the tag)" if t in replaced else "")
+            for t, v in now.items() if t not in old or t in replaced]
     out.append(f"now: turn {after['turn']}, {after['phase']} phase; still to act: "
                + (", ".join(u["tag"] for u in after["units"] if u["side"] == "player" and not u["acted"]) or "none"))
     return out
