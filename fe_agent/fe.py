@@ -243,6 +243,7 @@ def build_parser():
     p = sub.add_parser("new", help="power on, start a new game, stop early in the opening")
     p.add_argument("--mode", choices=["easy", "normal", "hard"], default="normal", help="easy forces the tutorial")
     sub.add_parser("skip", help="skip cutscenes until the first player turn of the chapter")
+    sub.add_parser("next", help="from the world map, march to the next battle")
     p = sub.add_parser("state", help="print map and units")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("press", help="press keys in order: " + " ".join(KEYS))
@@ -325,6 +326,22 @@ def skip_scenes(game):
             print(f"note: {err}")
 
 
+def travel(game):
+    """From the world map, march to the next battle: L jumps the cursor to the destination, A goes there."""
+    emu = game.emu
+    emu.cmd("run 600")
+    emu.press("L", 90)
+    emu.press("A", 120)
+    for _ in range(60):
+        st = read_state(emu, game.names)
+        if st and st["turn"] >= 1 and st["phase"] == "player":
+            skip_scenes(game)
+            return True
+        emu.press("START", 200)
+        emu.press("A", 100)
+    return False
+
+
 SEMANTIC = ("range", "move", "wait", "attack", "seize", "use", "end",
             "visit", "chest", "door", "talk", "rescue", "drop", "staff", "trade")
 
@@ -348,7 +365,7 @@ def execute(a, emu, names):
             sys.exit("no session: start a new game first")
         emu.cmd(f"load {session}")
 
-    save = a.command in ("new", "press", "skip", "run")
+    save = a.command in ("new", "press", "skip", "run", "next")
     if a.command in SEMANTIC:
         save = act(a, game)
     elif a.command == "press":
@@ -356,6 +373,13 @@ def execute(a, emu, names):
             emu.press(k, a.wait)
     elif a.command in ("new", "skip"):
         skip_scenes(game)
+    elif a.command == "next":
+        from actions import ActionError
+        if read_state(emu, names):
+            raise ActionError("a map is still in progress")
+        save = travel(game)
+        if not save:
+            raise ActionError("could not reach a next battle from this screen; look at a screenshot")
     elif a.command == "run":
         emu.cmd(f"run {a.frames}")
     elif a.command == "shot":
@@ -373,7 +397,7 @@ def execute(a, emu, names):
 
     if save:
         emu.cmd(f"save {session}")
-    if a.command in SEMANTIC + ("new", "skip", "press", "run") and save:
+    if a.command in SEMANTIC + ("new", "skip", "press", "run", "next") and save:
         print()
         print(situation(game))  # what the board looks like now, so no separate look is needed
 

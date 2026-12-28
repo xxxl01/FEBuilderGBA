@@ -27,6 +27,7 @@ FLAGS = {"from": "--from", "at": "--at", "weapon": "--weapon", "staff": "--staff
 TOOLS = {
     "new_game": ("new", "Start a new game (overwrites progress) and skip to the first turn.",
                  [("mode", "string", "normal (default) or hard", False)]),
+    "next_chapter": ("next", "After a chapter is cleared, march on the world map to the next battle.", []),
     "look": ("state", "The current board and what each unit can do.", []),
     "unit_options": ("range", "Every tile a unit can move to and which enemies threaten each.", [UNIT]),
     "preview_attack": ("attack", "The game's battle forecast. Changes nothing.",
