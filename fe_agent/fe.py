@@ -87,7 +87,8 @@ def read_units(emu, names):
                 lv=u[8], exp=u[9], hp=u[0x13], max_hp=u[0x12],
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
                 items=[dict(name=names.item(i_), uses=n) for i_, n in items if i_],
-                acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B]))
+                acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
+                tag=side[0].upper() + str(u[0x0B] & 0x3F)))  # stable across deaths
     return units
 
 
@@ -95,16 +96,19 @@ def read_state(emu, names):
     w, h = struct.unpack("<HH", emu.read(MAP_SIZE, 4))
     if not (0 < w <= 64 and 0 < h <= 64) or not 0x02000000 <= emu.u32(MAP_TERRAIN) < 0x02040000:
         return None  # no map loaded
+    from actions import Game
+    if not Game(emu, names).map_open():
+        return None  # title screen etc.: RAM still holds the last map
     play = emu.read(PLAY_ST, 0x14)
     terrain = read_rows(emu, MAP_TERRAIN, w, h)
     units = [u for u in read_units(emu, names) if not u["rescued"] and u["x"] >= 0]  # HIDDEN is also set on the selected unit
     if play[0x0D]:  # fog of war: only report what the player can see
         fog = read_rows(emu, MAP_FOG, w, h)
         units = [u for u in units if u["side"] == "player" or fog[u["y"]][u["x"]]]
-    return dict(turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
+    return dict(chapter=play[0x0E], turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
                 fog=bool(play[0x0D]), width=w, height=h,
                 cursor=list(struct.unpack("<hh", emu.read(CURSOR, 4))),
-                terrain=terrain, terrain_names={t: names.terrain(t) for t in sorted({c for r in terrain for c in r})},
+                terrain=terrain, terrain_names={t: names.terrain(t) or "unnamed" for t in sorted({c for r in terrain for c in r})},
                 units=units)
 
 
@@ -118,9 +122,8 @@ SYMBOLS = {"Plain": ".", "Road": "=", "Forest": "T", "Thicket": "%", "Mountain":
 def render(s):
     tags = {}
     for u in s["units"]:
-        u["tag"] = {"player": "P", "enemy": "E", "npc": "N"}[u["side"]] + str(u["id"] & 0x3F)  # stable across deaths
         tags[(u["x"], u["y"])] = u["tag"]
-    out = [f"Turn {s['turn']} | {s['phase']} phase | map {s['width']}x{s['height']}"
+    out = [f"Chapter {s['chapter']} | Turn {s['turn']} | {s['phase']} phase | map {s['width']}x{s['height']}"
            f"{' | fog' if s['fog'] else ''} | cursor {tuple(s['cursor'])}"]
     if s["turn"] == 0:
         out.append("(turn 0: opening cutscene, units are scripted actors; run `skip`)")
@@ -144,19 +147,67 @@ def render(s):
     return "\n".join(out)
 
 
+def tile(text):
+    x, y = text.split(",")
+    return int(x), int(y)
+
+
+def act(a, game):
+    """Run a semantic command. Returns True if the game advanced and the session should be saved."""
+    from actions import changes
+    if a.command == "range":
+        u, tiles, targets = game.range(a.unit)
+        print(f"{u['tag']} {u['name']} at ({u['x']},{u['y']}) can move to: " + " ".join(f"{x},{y}" for x, y in tiles))
+        for tag, spots in targets.items():
+            print(f"can attack {tag} from: " + " ".join(f"{x},{y}" for x, y in spots))
+        if not targets:
+            print("no enemy in reach this turn")
+        return False
+    if not (a.command == "attack" and a.preview):
+        game.configure()
+    if a.command == "attack":
+        before, f = game.attack(a.unit, a.target, a.source, a.weapon, a.preview)
+        line = lambda h: f"{h['dmg']} dmg x{h['hits']}, hit {h['hit']}%, crit {h['crit']}%"
+        print(f"{f['attacker']} -> {f['target']} with {f['weapon']} from {tuple(f['source'])}: {line(f['attack'])}")
+        print("counter: " + (line(f["counter"]) if f["counter"] else "none"))
+        if a.preview:
+            return False
+    elif a.command == "end":
+        before = game.end_turn()
+    else:
+        before = game.wait(a.unit, a.dest if a.command == "move" else None)
+    print("\n".join(changes(before, read_state(game.emu, game.names))))
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(prog="fe", description=__doc__)
     ap.add_argument("--rom", default=os.path.join(HERE, "..", "zh_cli", "roms", "FE8U.gba"))
     ap.add_argument("--session", default=os.path.join(HERE, "session.ss"))
     sub = ap.add_subparsers(dest="command", required=True)
-    sub.add_parser("new", help="power on, start a new game, stop early in the opening")
+    p = sub.add_parser("new", help="power on, start a new game, stop early in the opening")
+    p.add_argument("--mode", choices=["easy", "normal", "hard"], default="normal", help="easy forces the tutorial")
     sub.add_parser("skip", help="skip cutscenes until the first player turn of the chapter")
     p = sub.add_parser("state", help="print map and units")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("press", help="press keys in order: " + " ".join(KEYS))
     p.add_argument("keys", nargs="+", type=str.upper, choices=list(KEYS))
     p.add_argument("--wait", type=int, default=20, help="frames to run after each key (60 = 1s)")
-    p = sub.add_parser("wait", help="let the game run")
+    p = sub.add_parser("range", help="where a unit can move and which enemies it can reach")
+    p.add_argument("unit")
+    p = sub.add_parser("move", help="move a unit and end its action (Wait)")
+    p.add_argument("unit")
+    p.add_argument("dest", type=tile, metavar="X,Y")
+    p = sub.add_parser("wait", help="end a unit's action where it stands")
+    p.add_argument("unit")
+    p = sub.add_parser("attack", help="move next to an enemy and attack it")
+    p.add_argument("unit")
+    p.add_argument("target")
+    p.add_argument("--from", dest="source", type=tile, metavar="X,Y", help="tile to attack from")
+    p.add_argument("--weapon")
+    p.add_argument("--preview", action="store_true", help="show the game's battle forecast, change nothing")
+    sub.add_parser("end", help="end your turn and play until your next one")
+    p = sub.add_parser("run", help="let the game run")
     p.add_argument("frames", type=int)
     p = sub.add_parser("shot", help="save a PNG screenshot (fallback for screens state can't describe)")
     p.add_argument("path")
@@ -166,14 +217,25 @@ def main():
     emu = Emu(a.rom)
     if a.command == "new":
         emu.cmd("run 500")
-        for key, wait in [("START", 300), ("START", 200), ("START", 120), ("A", 120), ("A", 120), ("A", 200)]:
+        for key, wait in [("START", 300), ("START", 200), ("START", 120), ("A", 120), ("A", 120)]:
             emu.press(key, wait)
+        for _ in range({"easy": 0, "normal": 1, "hard": 2}[a.mode]):
+            emu.press("DOWN", 20)
+        emu.press("A", 120)  # mode
+        emu.press("A", 200)  # save slot
     else:
         if not os.path.exists(a.session):
             sys.exit("no session: run `fe.py new` first")
         emu.cmd(f"load {a.session}")
 
-    if a.command == "press":
+    save = a.command in ("new", "press", "skip", "run")
+    if a.command in ("range", "move", "wait", "attack", "end"):
+        from actions import ActionError, Game
+        try:
+            save = act(a, Game(emu, names))
+        except ActionError as err:
+            sys.exit(f"error: {err} (nothing changed)")
+    elif a.command == "press":
         for k in a.keys:
             emu.press(k, a.wait)
     elif a.command == "skip":
@@ -185,7 +247,14 @@ def main():
             emu.press("A", 100)
         else:
             print("still not at a player turn; check with `shot`")
-    elif a.command == "wait":
+        from actions import ActionError, Game
+        game = Game(emu, names)
+        if game.settle(60 * 60):
+            try:
+                game.configure()
+            except ActionError as err:
+                print(f"note: {err}")
+    elif a.command == "run":
         emu.cmd(f"run {a.frames}")
     elif a.command == "shot":
         from PIL import Image
@@ -196,11 +265,11 @@ def main():
     elif a.command == "state":
         s = read_state(emu, names)
         if s is None:
-            print("No map loaded (title, menu or cutscene). Use `shot` to look and `press` to advance.")
+            print("No map on screen (title, game over, menu or cutscene). Use `shot` to look and `press` to advance.")
         else:
             print(json.dumps(s) if a.json else render(s))
 
-    if a.command in ("new", "press", "skip", "wait"):
+    if save:
         emu.cmd(f"save {a.session}")
 
 
