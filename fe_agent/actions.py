@@ -3,6 +3,7 @@
 Nothing here writes game memory. The caller saves the savestate only when an action returns normally,
 so a failed step (ActionError) leaves the game exactly as it was.
 """
+import heapq
 import struct
 
 from fe import CURSOR, MAP_SIZE, read_rows, read_state
@@ -51,7 +52,7 @@ class Game:
 
         With `label`, the menu offering that command; without, the weapon/item list (its entries have no label).
         A closing parent menu can linger in the proc list, so "whichever menu is there" is not enough."""
-        for name, _, _, _, p in self.procs():
+        for name, _, _, addr, p in self.procs():
             if name != "E_Menu":
                 continue
             items = []
@@ -59,11 +60,15 @@ class Game:
                 ip = struct.unpack_from("<I", p, 0x34 + 4 * i)[0]
                 if not 0x02000000 <= ip < 0x02040000:
                     break
+                # a closed menu keeps pointers to item slots that a newer menu reuses: check the parent link
+                script, parent = struct.unpack("<I16xI", self.emu.read(ip, 0x18))
+                if not script or parent != addr:
+                    break
                 idef = self.emu.u32(ip + 0x30)
                 if not 0x08000000 <= idef < 0x0A000000:
                     break
-                label = self.names.text(self.names.rom.u16(idef - 0x08000000 + 4))
-                items.append((label, self.emu.read(ip + 0x3C, 1)[0]))
+                text = self.names.text(self.names.rom.u16(idef - 0x08000000 + 4))
+                items.append((text, self.emu.read(ip + 0x3C, 1)[0]))
             labels = [l for l, _ in items]
             if items and len(items) == p[0x60] and (label in labels if label else not any(labels)):
                 return labels, [s for _, s in items], p[0x61]
@@ -99,12 +104,20 @@ class Game:
 
     def settle(self, limit=60 * 60 * 5):
         """Let animations/enemy phase play out until the map waits for input. B advances text and popups."""
-        quiet = closed = 0
+        quiet = closed = selecting = 0
         for tick in range(limit // 30):
             closed = 0 if self.map_open() else closed + 1
             if closed >= 20:  # ~10 s without the map engine: game over, or the chapter's ending
                 return False
-            if self.player_step() == IDLE:
+            step = self.player_step()
+            selecting = selecting + 1 if step == SELECTING else 0
+            if selecting >= 12:
+                # B cannot leave this: a mounted unit's extra move after using an item etc. Stay where it is.
+                self.emu.press("A", 60)
+                if self.menu("Wait"):
+                    self.choose("Wait")
+                selecting = 0
+            if step == IDLE:
                 quiet += 1
                 if quiet == 3:
                     return True
@@ -176,6 +189,44 @@ class Game:
                 return r >> 4, r & 15
         return None
 
+    # ------------------------------------------------------------------ enemy threat
+    def movement(self, s, u):
+        """Tiles u can walk to, computed like the game does: class terrain costs, blocked by the other side."""
+        rom, table = self.names.rom, u["cost_ptr"] - 0x08000000
+        blocked = {(o["x"], o["y"]) for o in s["units"] if (o["side"] == "enemy") != (u["side"] == "enemy")}
+        best, todo = {(u["x"], u["y"]): 0}, [(0, u["x"], u["y"])]
+        while todo:
+            d, x, y = heapq.heappop(todo)
+            for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if not (0 <= nx < s["width"] and 0 <= ny < s["height"]) or (nx, ny) in blocked:
+                    continue
+                cost = rom.u8(table + s["terrain"][ny][nx])
+                nd = d + cost
+                if cost < 0x80 and nd <= u["mov"] and nd < best.get((nx, ny), 999):
+                    best[(nx, ny)] = nd
+                    heapq.heappush(todo, (nd, nx, ny))
+        return set(best)
+
+    def threats(self, s):
+        """{enemy tag: tiles it could attack next enemy phase, assuming it may move}.
+
+        An upper bound: enemies that are scripted to hold position (bosses on gates) are listed as if mobile."""
+        out = {}
+        for e in s["units"]:
+            if e["side"] != "enemy":
+                continue
+            ranges = [r for r in (self.weapon_range(i["name"]) for i in e["items"]) if r]
+            taken = {(o["x"], o["y"]) for o in s["units"] if o["side"] == "enemy" and o is not e}
+            hit = set()
+            for x, y in self.movement(s, e) - taken:
+                for lo, hi in ranges:
+                    for dx in range(-hi, hi + 1):
+                        for dy in range(-hi, hi + 1):
+                            if lo <= abs(dx) + abs(dy) <= hi and 0 <= x + dx < s["width"] and 0 <= y + dy < s["height"]:
+                                hit.add((x + dx, y + dy))
+            out[e["tag"]] = hit
+        return out
+
     # ------------------------------------------------------------------ commands
     def range(self, ref):
         self.ready()
@@ -192,7 +243,7 @@ class Game:
                      if any(lo <= abs(t[0] - e["x"]) + abs(t[1] - e["y"]) <= hi for lo, hi in ranges)]
             if spots:
                 targets[e["tag"]] = spots
-        return u, tiles, targets
+        return u, tiles, targets, self.threats(s)
 
     def wait(self, ref, dest=None):
         self.ready()
@@ -200,6 +251,48 @@ class Game:
         u = self.unit(s, ref, "player")
         self.move_and_open_menu(s, u, dest or (u["x"], u["y"]))
         self.choose("Wait")
+        self.finish()
+        return s
+
+    def seize(self, ref, dest=None):
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        if dest is None:
+            self.select(u)
+            spots = [(x, y) for x, y in self.reachable(s, u)
+                     if s["terrain_names"][s["terrain"][y][x]] in ("Gate", "Throne")]
+            self.emu.press("B", 30)
+            self.ready()
+            if not spots:
+                raise ActionError(f"{u['tag']} cannot reach a gate or throne this turn")
+            dest = spots[0]
+        self.move_and_open_menu(s, u, dest)
+        self.choose("Seize")
+        self.finish(ends_chapter=True)
+        return s
+
+    def use(self, ref, item, dest=None):
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        names = [i["name"] for i in u["items"]]
+        lower = [n.lower() for n in names]
+        if item.lower() not in lower:
+            raise ActionError(f"{u['tag']} has no '{item}'; items: {', '.join(names)}")
+        self.move_and_open_menu(s, u, dest or (u["x"], u["y"]))
+        self.choose("Item")
+        self.run(20)
+        self.choose(slot=lower.index(item.lower()))
+        self.run(20)
+        try:
+            self.choose("Use")
+        except ActionError:
+            raise ActionError(f"'{item}' is not something that can be used") from None
+        try:  # a refused use (full HP, not usable) leaves the Use menu open behind a help bubble
+            self.until(lambda: self.menu("Use") is None, "the item to be used", 120)
+        except ActionError:
+            raise ActionError(f"{u['tag']} cannot use {names[lower.index(item.lower())]} right now") from None
         self.finish()
         return s
 
@@ -315,9 +408,9 @@ class Game:
         self.finish()
         return s
 
-    def finish(self):
+    def finish(self, ends_chapter=False):
         self.run(30)
-        if not self.settle():
+        if not self.settle() and not ends_chapter:
             print("note: the game did not return to your turn (chapter over, game over, or an unknown prompt); "
                   "check with `shot`")
 
@@ -341,6 +434,8 @@ def changes(before, after):
             out.append(f"{tag} {u['name']} moved ({u['x']},{u['y']}) -> ({v['x']},{v['y']})")
         if u["hp"] != v["hp"]:
             out.append(f"{tag} {u['name']} HP {u['hp']} -> {v['hp']}")
+        if u["side"] == "player" and u["items"] != v["items"]:
+            out.append(f"{tag} {u['name']} items: " + (", ".join(f"{i['name']}({i['uses']})" for i in v["items"]) or "-"))
         if (u["lv"], u["exp"]) != (v["lv"], v["exp"]) and u["side"] == "player":
             out.append(f"{tag} {u['name']} Lv{v['lv']} Exp {v['exp']}")
     out += [f"{t} {v['name']} appeared at ({v['x']},{v['y']})" for t, v in now.items() if t not in old]

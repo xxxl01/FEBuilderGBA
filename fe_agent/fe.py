@@ -87,6 +87,7 @@ def read_units(emu, names):
                 lv=u[8], exp=u[9], hp=u[0x13], max_hp=u[0x12],
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
                 items=[dict(name=names.item(i_), uses=n) for i_, n in items if i_],
+                mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
                 tag=side[0].upper() + str(u[0x0B] & 0x3F)))  # stable across deaths
     return units
@@ -156,12 +157,18 @@ def act(a, game):
     """Run a semantic command. Returns True if the game advanced and the session should be saved."""
     from actions import changes
     if a.command == "range":
-        u, tiles, targets = game.range(a.unit)
+        u, tiles, targets, threats = game.range(a.unit)
         print(f"{u['tag']} {u['name']} at ({u['x']},{u['y']}) can move to: " + " ".join(f"{x},{y}" for x, y in tiles))
         for tag, spots in targets.items():
             print(f"can attack {tag} from: " + " ".join(f"{x},{y}" for x, y in spots))
         if not targets:
             print("no enemy in reach this turn")
+        safe = [t for t in tiles if not any(t in hit for hit in threats.values())]
+        print("safe from every enemy next turn: " + (" ".join(f"{x},{y}" for x, y in safe) or "none"))
+        for x, y in tiles:
+            by = [tag for tag, hit in threats.items() if (x, y) in hit]
+            if by:
+                print(f"  {x},{y} can be attacked by {' '.join(by)}")
         return False
     if not (a.command == "attack" and a.preview):
         game.configure()
@@ -172,6 +179,11 @@ def act(a, game):
         print("counter: " + (line(f["counter"]) if f["counter"] else "none"))
         if a.preview:
             return False
+    elif a.command == "seize":
+        before = game.seize(a.unit, a.at)
+        print("seized: chapter cleared" if not game.map_open() else "seized (the map is still running; check `state`)")
+    elif a.command == "use":
+        before = game.use(a.unit, a.item, a.at)
     elif a.command == "end":
         before = game.end_turn()
     else:
@@ -200,6 +212,13 @@ def main():
     p.add_argument("dest", type=tile, metavar="X,Y")
     p = sub.add_parser("wait", help="end a unit's action where it stands")
     p.add_argument("unit")
+    p = sub.add_parser("seize", help="move a lord onto the gate/throne and seize it")
+    p.add_argument("unit")
+    p.add_argument("--at", type=tile, metavar="X,Y")
+    p = sub.add_parser("use", help="use an item from the unit's inventory (e.g. Vulnerary)")
+    p.add_argument("unit")
+    p.add_argument("item")
+    p.add_argument("--at", type=tile, metavar="X,Y", help="move here first")
     p = sub.add_parser("attack", help="move next to an enemy and attack it")
     p.add_argument("unit")
     p.add_argument("target")
@@ -229,7 +248,7 @@ def main():
         emu.cmd(f"load {a.session}")
 
     save = a.command in ("new", "press", "skip", "run")
-    if a.command in ("range", "move", "wait", "attack", "end"):
+    if a.command in ("range", "move", "wait", "attack", "seize", "use", "end"):
         from actions import ActionError, Game
         try:
             save = act(a, Game(emu, names))
