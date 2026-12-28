@@ -79,6 +79,11 @@ class Names:
         return self.text(self.rom.u16(ptr - 0x08000000))
 
     def item(self, iid): return self.text(self.rom.u16(self.items + iid * 36))
+    def objective(self, chapter):
+        if R.chapter_table is None:
+            return None
+        return self.text(self.rom.u16(self.rom.p32(R.chapter_table) + chapter * 148 + 0x88))
+
     def terrain(self, tid):
         if not R.tbl:
             return self.text(self.rom.u16(self.terrains + tid * 2))
@@ -103,7 +108,7 @@ def read_units(emu, names):
                 continue
             items = [(x & 0xFF, x >> 8) for x in struct.unpack_from("<5H", u, 0x1E)]
             units.append(dict(
-                side=side, name=names.rom_name(char), cls=names.rom_name(cls),
+                side=side, name=names.rom_name(char), cls=names.rom_name(cls), class_id=names.rom.u8(cls - 0x08000000 + 4),
                 x=struct.unpack_from("b", u, 0x10)[0], y=struct.unpack_from("b", u, 0x11)[0],
                 lv=u[8], exp=u[9], hp=u[0x13], max_hp=u[0x12],
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
@@ -131,7 +136,7 @@ def read_state(emu, names):
     if play[0x0D]:  # fog of war: only report what the player can see
         fog = read_rows(emu, R.map_fog, w, h)
         units = [u for u in units if u["side"] == "player" or fog[u["y"]][u["x"]]]
-    return dict(chapter=play[0x0E], turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
+    return dict(chapter=play[0x0E], objective=names.objective(play[0x0E]), turn=struct.unpack_from("<H", play, 0x10)[0], phase=PHASES.get(play[0x0F], hex(play[0x0F])),
                 fog=bool(play[0x0D]), width=w, height=h,
                 cursor=list(struct.unpack("<hh", emu.read(R.cursor, 4))),
                 terrain=terrain, terrain_kinds={t: TERRAIN_KINDS.get(t, "") for t in sorted({c for r in terrain for c in r})},
@@ -230,7 +235,7 @@ def act(a, game):
     return True
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser(prog="fe", description=__doc__)
     ap.add_argument("--rom", default=os.environ.get("FE_ROM") or os.path.join(HERE, "..", "zh_cli", "roms", "FE8U.gba"))
     ap.add_argument("--session", help="savestate file (default: one per game)")
@@ -294,11 +299,42 @@ def main():
     p.add_argument("frames", type=int)
     p = sub.add_parser("shot", help="save a PNG screenshot (fallback for screens state can't describe)")
     p.add_argument("path")
-    a = ap.parse_args()
+    return ap
 
-    names = Names(a.rom)
-    a.session = a.session or os.path.join(HERE, "session.ss" if names.rom.code == "BE8E" else f"session-{names.rom.code}.ss")
-    emu = Emu(a.rom)
+
+def session_path(a, names):
+    return a.session or os.path.join(HERE, "session.ss" if names.rom.code == "BE8E" else f"session-{names.rom.code}.ss")
+
+
+def skip_scenes(game):
+    from actions import ActionError
+    emu, names = game.emu, game.names
+    for _ in range(60):
+        st = read_state(emu, names)
+        if st and st["turn"] >= 1 and st["phase"] == "player":
+            break
+        emu.press("START", 200)
+        emu.press("A", 100)
+    else:
+        print("still not at a player turn")
+        return
+    if game.settle(60 * 60):
+        try:
+            game.configure()
+        except ActionError as err:
+            print(f"note: {err}")
+
+
+SEMANTIC = ("range", "move", "wait", "attack", "seize", "use", "end",
+            "visit", "chest", "door", "talk", "rescue", "drop", "staff", "trade")
+
+
+def execute(a, emu, names):
+    """Run one parsed command on the session savestate. Progress is saved only if the command succeeds."""
+    from actions import Game
+    from report import situation
+    game = Game(emu, names)
+    session = session_path(a, names)
     if a.command == "new":
         emu.cmd("run 500")
         for key, wait in R.to_modes:
@@ -308,37 +344,18 @@ def main():
         emu.press("A", 120)  # mode
         emu.press("A", 200)  # save slot
     else:
-        if not os.path.exists(a.session):
-            sys.exit("no session: run `fe.py new` first")
-        emu.cmd(f"load {a.session}")
+        if not os.path.exists(session):
+            sys.exit("no session: start a new game first")
+        emu.cmd(f"load {session}")
 
     save = a.command in ("new", "press", "skip", "run")
-    if a.command in ("range", "move", "wait", "attack", "seize", "use", "end",
-                     "visit", "chest", "door", "talk", "rescue", "drop", "staff", "trade"):
-        from actions import ActionError, Game
-        try:
-            save = act(a, Game(emu, names))
-        except ActionError as err:
-            sys.exit(f"error: {err} (nothing changed)")
+    if a.command in SEMANTIC:
+        save = act(a, game)
     elif a.command == "press":
         for k in a.keys:
             emu.press(k, a.wait)
-    elif a.command == "skip":
-        for _ in range(60):
-            st = read_state(emu, names)
-            if st and st["turn"] >= 1 and st["phase"] == "player":
-                break
-            emu.press("START", 200)
-            emu.press("A", 100)
-        else:
-            print("still not at a player turn; check with `shot`")
-        from actions import ActionError, Game
-        game = Game(emu, names)
-        if game.settle(60 * 60):
-            try:
-                game.configure()
-            except ActionError as err:
-                print(f"note: {err}")
+    elif a.command in ("new", "skip"):
+        skip_scenes(game)
     elif a.command == "run":
         emu.cmd(f"run {a.frames}")
     elif a.command == "shot":
@@ -349,13 +366,26 @@ def main():
         os.remove(a.path + ".ppm")
     elif a.command == "state":
         s = read_state(emu, names)
-        if s is None:
-            print("No map on screen (title, game over, menu or cutscene). Use `shot` to look and `press` to advance.")
+        if a.json:
+            print(json.dumps(s))
         else:
-            print(json.dumps(s) if a.json else render(s))
+            print(situation(game))
 
     if save:
-        emu.cmd(f"save {a.session}")
+        emu.cmd(f"save {session}")
+    if a.command in SEMANTIC + ("new", "skip", "press", "run") and save:
+        print()
+        print(situation(game))  # what the board looks like now, so no separate look is needed
+
+
+def main():
+    a = build_parser().parse_args()
+    names = Names(a.rom)
+    from actions import ActionError
+    try:
+        execute(a, Emu(a.rom), names)
+    except ActionError as err:
+        sys.exit(f"error: {err} (nothing changed)")
 
 
 if __name__ == "__main__":

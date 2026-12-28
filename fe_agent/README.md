@@ -10,6 +10,21 @@ gcc -O2 -o gbaserv gbaserv.c -lmgba
 ./fe.py state               # 地图 + 单位（--json 输出结构化数据）
 ```
 
+## 给 AI 用：MCP 工具
+
+```bash
+gcc -O2 -o gbaserv gbaserv.c -lmgba
+claude mcp add fe -- python3 $PWD/mcp_server.py      # 汉化版加 -e FE_ROM=/路径/FE8.gba
+```
+
+AI 不需要另外查状态：每个动作（包括报错时）都直接返回最新局面：胜利条件、地图、双方单位，
+以及每个还能行动的单位这回合能做什么（打谁、站哪、能否回复/占领/访问、哪些格子安全）。
+
+工具：`new_game` `look` `unit_options` `preview_attack` `attack` `move` `wait` `end_turn` `use_item`
+`staff` `seize` `rescue` `drop` `talk` `trade` `visit` `chest` `door`，
+兜底用的 `screenshot` `press`（只在返回的 STATUS 说看不懂当前画面时用）。
+命令行和 MCP 走同一套代码、同一个存档。
+
 ## 动作命令
 
 ```bash
