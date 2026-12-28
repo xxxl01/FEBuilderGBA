@@ -85,6 +85,17 @@ class Names:
             return None
         return self.text(self.rom.u16(self.rom.p32(R.chapter_table) + chapter * 148 + 0x88))
 
+    def talks(self, chapter):
+        """(speaker, listener) character numbers of the chapter's talk events."""
+        rom = self.rom
+        plist = rom.u8(rom.p32(R.chapter_table) + chapter * 148 + 116)
+        entry = rom.p32(rom.p32(rom.p32(R.event_table) + plist * 4) + 4)
+        out = []
+        while rom.u32(entry):
+            out.append((rom.u8(entry + 8), rom.u8(entry + 9)))
+            entry += 16
+        return out
+
     def terrain(self, tid):
         if not R.tbl:
             return self.text(self.rom.u16(self.terrains + tid * 2))
@@ -120,6 +131,7 @@ def read_units(emu, names):
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
                 tag=side[0].upper() + str(u[0x0B] & 0x3F),  # the slot: a later reinforcement can reuse it
                 boss=bool(names.rom.u32(char - 0x08000000 + 0x28) & 0x8000),
+                pid=names.rom.u8(char - 0x08000000 + 4),
                 carried_id=u[0x1B] if state & RESCUING else 0, status=STATUS.get(u[0x30] & 15)))
     return units
 

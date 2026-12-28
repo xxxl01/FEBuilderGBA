@@ -4,7 +4,10 @@ level "full":  map, every unit with its stats, and options       (look, new chap
 level "turn":  map, units without stats, and options             (a new turn)
 level "brief": only what each unit that can still act may do     (after an action within the turn)
 """
-from actions import HEALING, IDLE, runs
+import os
+import tempfile
+
+from actions import HEALING, IDLE, ActionError, runs
 from fe import read_state, render
 
 LORD_CLASSES = (1, 2, 3, 4)
@@ -37,12 +40,50 @@ def attacks(game, s, u, tiles, threats):
     return out
 
 
+def offered(game, s, u, tile, command, snapshot):
+    """Whether the game's own menu has this command there; knows about keys, thieves and spent events."""
+    try:
+        game.move_and_open_menu(s, u, tile)
+        return bool(game.menu(command))
+    except ActionError:
+        return False
+    finally:
+        game.emu.cmd(f"load {snapshot}")
+
+
+def interactions(game, s, u, tiles, snapshot):
+    """talk / chest / door entries for unit u, each with every tile it can be done from."""
+    where = lambda spots: " ".join(f"{x},{y}" for x, y in spots)
+    beside = lambda x, y: [t for t in tiles if abs(t[0] - x) + abs(t[1] - y) == 1]
+    wanted = []  # (command, text, tiles)
+    for speaker, listener in game.names.talks(s["chapter"]):
+        for o in s["units"]:
+            if speaker == u["pid"] and o["pid"] == listener and beside(o["x"], o["y"]):
+                spots = beside(o["x"], o["y"])
+                wanted.append(("Talk", f"talk {o['tag']} {o['name']} from {where(spots)}", spots))
+    for y, row in enumerate(s["terrain"]):
+        for x, t in enumerate(row):
+            kind = s["terrain_kinds"][t]
+            if kind == "Chest" and (x, y) in tiles:
+                wanted.append(("Chest", f"chest at {x},{y}", [(x, y)]))
+            elif kind == "Door" and beside(x, y):
+                wanted.append(("Door", f"door at {where(beside(x, y))} (opens {x},{y})", beside(x, y)))
+    out, answers = [], {}
+    for command, text, spots in wanted:
+        key = command if command != "Talk" else text
+        if key not in answers:  # keys and classes do not depend on which chest or door
+            answers[key] = offered(game, s, u, spots[0], command, snapshot)
+        if answers[key]:
+            out.append(text)
+    return out
+
+
 def open_tiles(game, s, u):
     taken = {(o["x"], o["y"]) for o in s["units"] if o["tag"] != u["tag"]}
     return sorted(game.movement(s, u) - taken, key=lambda t: (t[1], t[0]))
 
 
-def options(game, s, u, tiles, threats):
+def options(game, s, u, tiles, threats, snapshot):
     """Lines describing what unit u could do this turn."""
     danger = {t for hit in threats.values() for t in hit}
     near = lambda o, lo, hi: [t for t in tiles if lo <= abs(t[0] - o["x"]) + abs(t[1] - o["y"]) <= hi]
@@ -63,6 +104,7 @@ def options(game, s, u, tiles, threats):
     if u["class_id"] in LORD_CLASSES:
         other += [f"seize at {where(t)}" for t in tiles if kind(t) in SEIZABLE]
     other += [f"visit at {where(t)}" for t in tiles if kind(t) in VISITABLE]
+    other += interactions(game, s, u, tiles, snapshot)
     if u["carrying"]:
         other.append(f"drop {u['carrying']}")
     if other:
@@ -91,7 +133,10 @@ def situation(game, level="full"):
                "(E2 E5) after an attack tile: those enemies also reach it):"
                if todo else "No unit can act; use end_turn.")
     threats = game.threats(s)
-    for u in todo:
-        out.append(f"{u['tag']} {u['name']} @({u['x']},{u['y']}) HP {u['hp']}/{u['max_hp']}")
-        out += ["  " + line for line in options(game, s, u, open_tiles(game, s, u), threats)]
+    with tempfile.TemporaryDirectory() as tmp:
+        snapshot = os.path.join(tmp, "idle.ss")
+        game.emu.cmd(f"save {snapshot}")
+        for u in todo:
+            out.append(f"{u['tag']} {u['name']} @({u['x']},{u['y']}) HP {u['hp']}/{u['max_hp']}")
+            out += ["  " + line for line in options(game, s, u, open_tiles(game, s, u), threats, snapshot)]
     return "\n".join(out)
