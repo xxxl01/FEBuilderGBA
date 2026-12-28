@@ -131,8 +131,9 @@ class Server:
             return {"protocolVersion": params.get("protocolVersion", "2025-06-18"), "capabilities": {"tools": {}},
                     "serverInfo": {"name": "fe", "version": "0.1"},
                     "instructions": "Play Fire Emblem 8. Call look (or new_game) first. An action returns what changed and "
-                                    "what each unit that can still act may do, with the game's own battle forecast; the "
-                                    "map comes with each new turn (or call look). Attack options name a weapon and a tile: "
+                                    "what each unit that can still act may do: targets, weapons, tiles and which enemies reach them. It does not "
+                                    "estimate damage or odds; reason from the stats, or ask preview_attack. The "
+                                    "map comes with each new turn (or call look). Attack options list weapons and tiles: "
                                     "pass them as `weapon` and `from`. Trade and rescue need an adjacent ally. "
                                     "Coordinates are X,Y. The turn ends by itself when every unit has acted."}
         if method == "tools/list":

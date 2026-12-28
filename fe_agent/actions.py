@@ -31,17 +31,17 @@ class ActionError(Exception):
     pass
 
 
-def runs(tiles, mark=frozenset(), deadly=frozenset()):
+def runs(tiles, mark=frozenset()):
     """Tiles as compact rows: "y3: 0-4 6! | y4: 1-2". A run followed by ! is within enemy reach."""
     rows = {}
     for x, y in sorted(tiles, key=lambda t: (t[1], t[0])):
         row = rows.setdefault(y, [])
-        flag = "!!" if (x, y) in deadly else "!" if (x, y) in mark else ""
+        flag = (x, y) in mark
         if row and row[-1][1] == x - 1 and row[-1][2] == flag:
             row[-1][1] = x
         else:
             row.append([x, x, flag])
-    text = lambda a, b, f: (str(a) if a == b else f"{a}-{b}") + f
+    text = lambda a, b, f: (str(a) if a == b else f"{a}-{b}") + ("!" if f else "")
     return " | ".join(f"y{y}: " + " ".join(text(*r) for r in row) for y, row in rows.items()) or "nowhere"
 
 
@@ -496,38 +496,6 @@ class Game:
                     best[(nx, ny)] = nd
                     heapq.heappush(todo, (nd, nx, ny))
         return set(best)
-
-    def triangle(self, attacker_kind, defender):
-        """+1 / -1 attack from the weapon triangle against the weapon the defender holds."""
-        held = next((i for i in defender["items"] if self.weapon_range(i)), None)
-        if not held:
-            return 0
-        kind = self.names.rom.u8(self.names.items + held["id"] * 36 + 7)
-        beats = {0: 2, 2: 1, 1: 0, 5: 6, 6: 7, 7: 5}  # sword>axe>lance>sword, anima>light>dark>anima
-        return 1 if beats.get(attacker_kind) == kind else -1 if beats.get(kind) == attacker_kind else 0
-
-    def damage(self, e, u):
-        """The most e can take off u in one fight if every blow lands (no crits, triangle or terrain)."""
-        rom, worst = self.names.rom, 0
-        for item in e["items"]:
-            if not self.weapon_range(item):
-                continue
-            at = self.names.items + item["id"] * 36
-            kind, might, weight = rom.u8(at + 7), rom.u8(at + 0x15), rom.u8(at + 0x17)
-            effective = rom.u32(at + 0x10)
-            if effective:
-                p = effective - 0x08000000
-                while rom.u8(p):
-                    if rom.u8(p) == u["class_id"]:
-                        might *= 3
-                        break
-                    p += 1
-            magic = kind in (5, 6, 7)
-            blow = max(0, e["str"] + might + self.triangle(kind, u) - (u["res"] if magic else u["deff"]))
-            mine = min((rom.u8(self.names.items + i["id"] * 36 + 0x17) for i in u["items"] if self.weapon_range(i)), default=0)
-            speed = e["spd"] - max(0, weight - e["con"]) - (u["spd"] - max(0, mine - u["con"]))
-            worst = max(worst, blow * (2 if speed >= 4 else 1))
-        return worst
 
     def threats(self, s):
         """{enemy tag: tiles it could attack next enemy phase, assuming it may move}.

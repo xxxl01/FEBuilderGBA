@@ -19,12 +19,12 @@ ACTED, DEAD, NOT_DEPLOYED, RESCUING, RESCUED = 2, 4, 8, 16, 32  # unit state bit
 
 
 class Emu:
-    def __init__(self, rom_path, frameskip=0):
+    def __init__(self, rom_path):
         self.rom_path = rom_path
         exe = os.path.join(HERE, "gbaserv")
         if not os.path.exists(exe):
             sys.exit("build first: gcc -O2 -o gbaserv gbaserv.c -lmgba")
-        self.p = subprocess.Popen([exe, rom_path] + ([str(frameskip)] if frameskip else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([exe, rom_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def cmd(self, line):
         self.p.stdin.write(line + "\n")
@@ -171,12 +171,29 @@ def unit_line(s, u, stats):
     flags = ((" [boss]" if u["boss"] and u["side"] == "enemy" else "") + (f" [{u['status']}]" if u["status"] else "")
              + (f" [carrying {u['carrying']}]" if u["carrying"] else "") + (" [acted]" if u["acted"] else ""))
     detail = (f" Lv{u['lv']} Str{u['str']} Skl{u['skl']} Spd{u['spd']} Def{u['deff']} Res{u['res']} Lck{u['lck']} "
-              f"Mov{u['mov']}" if stats else "")
+              f"Con{u['con']} Mov{u['mov']}" if stats else "")
     return (f"{u['tag']:<4}{u['name']} ({u['cls']}) @({u['x']},{u['y']}) on "
             f"{s['terrain_names'][s['terrain'][u['y']][u['x']]]} HP {u['hp']}/{u['max_hp']}{detail} | {items}{flags}")
 
 
-def render(s, stats=True):
+def weapon_table(names, units):
+    """The printed numbers of every weapon on the field, for the player's own arithmetic."""
+    out, seen = [], set()
+    for u in units:
+        for item in u["items"]:
+            at = names.items + item["id"] * 36
+            enc = names.rom.u8(at + 0x19)
+            if item["id"] in seen or not names.rom.u32(at + 8) & 1:  # IA_WEAPON
+                continue
+            seen.add(item["id"])
+            might, hit, weight, crit = (names.rom.u8(at + o) for o in (0x15, 0x16, 0x17, 0x18))
+            lo, hi = enc >> 4, enc & 15
+            out.append(f"{item['name']} Mt{might} Hit{hit} Crit{crit} Wt{weight} Rng{lo if lo == hi else f'{lo}-{hi}'}"
+                       + (" (effective vs some classes)" if names.rom.u32(at + 0x10) else ""))
+    return "Weapons: " + "; ".join(out)
+
+
+def render(s, stats=True, names=None):
     tags = {}
     for u in s["units"]:
         tags[(u["x"], u["y"])] = u["tag"]
@@ -196,6 +213,8 @@ def render(s, stats=True):
         out.append(f"{y:>3} " + "".join(cells).rstrip())
     out.append("Terrain: " + "  ".join(f"{k}={'/'.join(sorted(v))}" for k, v in used.items()))
     out += [unit_line(s, u, stats) for u in s["units"]]
+    if stats and names:
+        out.append(weapon_table(names, s["units"]))
     return "\n".join(out)
 
 
@@ -228,10 +247,11 @@ def act(a, game):
     if a.command == "attack":
         before, f = game.attack(a.unit, a.target, a.source, a.weapon, a.preview)
         line = lambda h: f"{h['dmg']} dmg x{h['hits']}, hit {h['hit']}%, crit {h['crit']}%"
-        print(f"{f['attacker']} -> {f['target']} with {f['weapon']} from {tuple(f['source'])}: {line(f['attack'])}")
-        print("counter: " + (line(f["counter"]) if f["counter"] else "none"))
         if a.preview:
+            print(f"{f['attacker']} -> {f['target']} with {f['weapon']} from {tuple(f['source'])}: {line(f['attack'])}")
+            print("counter: " + (line(f["counter"]) if f["counter"] else "none"))
             return False
+        print(f"{f['attacker']} attacked {f['target']} with {f['weapon']} from {tuple(f['source'])}")
     elif a.command == "seize":
         before = game.seize(a.unit, a.at)
         print("seized: chapter cleared" if not game.map_open() else "seized (the map is still running; check `state`)")

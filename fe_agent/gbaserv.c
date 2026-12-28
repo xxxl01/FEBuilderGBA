@@ -13,7 +13,7 @@ static void nolog(struct mLogger* l, int c, enum mLogLevel lv, const char* f, va
 static struct mLogger lg = {.log = nolog};
 
 int main(int argc, char** argv) {
-    if (argc != 2 && argc != 3) { fprintf(stderr, "usage: gbaserv ROM [FRAMESKIP]\n"); return 2; }
+    if (argc != 2) { fprintf(stderr, "usage: gbaserv ROM\n"); return 2; }
     mLogSetDefaultLogger(&lg);
     struct mCore* core = mCoreFind(argv[1]);
     if (!core) { fprintf(stderr, "no core\n"); return 1; }
@@ -23,11 +23,6 @@ int main(int argc, char** argv) {
     color_t* buf = calloc(w * h, sizeof(color_t));
     core->setVideoBuffer(core, buf, w);
     if (!mCoreLoadFile(core, argv[1])) { fprintf(stderr, "load fail\n"); return 1; }
-    if (argc == 3) { /* helpers that never take screenshots skip drawing */
-        mCoreConfigSetIntValue(&core->config, "frameskip", atoi(argv[2]));
-        mCoreConfigMap(&core->config, &core->opts);
-        core->loadConfig(core, &core->config);
-    }
     core->reset(core);
     size_t ssize = core->stateSize(core);
     unsigned char* state = malloc(ssize);
