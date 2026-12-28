@@ -1,0 +1,4 @@
+gbaserv
+*.ss
+*.png
+__pycache__/
