@@ -15,6 +15,18 @@ CONFIG_ANIMATION = 0x42                         # offset in PlaySt; bits 1-2: 1 
 IDLE, SELECTING = 16, 25
 
 
+PHYSIC, FORTIFY, WARP, TORCH, HAMMERNE, UNLOCK = 0x4E, 0x4F, 0x54, 0x56, 0x57, 0x58
+HEALING = (0x4B, 0x4C, 0x4D, PHYSIC)
+
+
+def parse_tile(text):
+    try:
+        x, y = text.split(",")
+        return int(x), int(y)
+    except ValueError:
+        raise ActionError(f"'{text}' is not a tile; write X,Y") from None
+
+
 class ActionError(Exception):
     pass
 
@@ -124,8 +136,8 @@ class Game:
                     return True
             else:
                 quiet = 0
-                if tick % 4 == 3:
-                    self.emu.press("B", 0)
+                if tick % 2:  # nobody reads the dialogue: START skips a whole scene, B clears popups
+                    self.emu.press("START" if tick % 4 == 1 and not closed else "B", 0)
             self.run(30)
         return False
 
@@ -274,26 +286,64 @@ class Game:
         self.finish()
         return s
 
-    def staff(self, ref, target, staff=None, src=None):
+    def staff_reach(self, u, item_id):
+        """(min, max) distance of a staff. A maximum of 0 in the item data means it grows with magic."""
+        r = self.names.rom.u8(self.names.items + item_id * 36 + 0x19)
+        return r >> 4, (r & 15) or max(5, u["str"] // 2)
+
+    def staff(self, ref, target=None, staff=None, src=None, to=None, repair=None):
         self.ready()
         s = self.state()
         u = self.unit(s, ref, "player")
-        t = self.unit(s, target)
-        names = [i["name"] for i in u["items"]]
-        if staff and staff.lower() not in [n.lower() for n in names]:
-            raise ActionError(f"{u['tag']} has no '{staff}'; items: {', '.join(names)}")
-        if src is None:  # ordinary staves reach 1; longer-range ones need --from
-            src = self.source_near(s, u, (t["x"], t["y"]))
+        staves = [(n, i) for n, i in enumerate(u["items"]) if self.names.rom.u32(self.names.items + i["id"] * 36 + 8) & 4]
+        if staff:
+            staves = [(n, i) for n, i in staves if i["name"].lower() == staff.lower()]
+        if not staves:
+            raise ActionError(f"{u['tag']} has no {staff or 'staff'}; items: {', '.join(i['name'] for i in u['items'])}")
+        slot, item = staves[0]
+        kind = item["id"]
+
+        # check the arguments before touching the game
+        t = tile = None
+        if kind == UNLOCK:
+            tile = parse_tile(target) if target else None
+        elif kind not in (FORTIFY, TORCH):
+            if not target:
+                raise ActionError(f"{item['name']} needs a target unit")
+            t = self.unit(s, target)
+        if kind in (WARP, TORCH) and not to:
+            raise ActionError(f"{item['name']} needs --to X,Y")
+        if kind == HAMMERNE:
+            owned = [i["name"].lower() for i in t["items"]]
+            if not repair or repair.lower() not in owned:
+                raise ActionError(f"{item['name']} needs --item, one of: {', '.join(i['name'] for i in t['items'])}")
+
+        if src is None:
+            where = (t["x"], t["y"]) if t else tile
+            src = self.source_near(s, u, where, *self.staff_reach(u, kind)) if where else (u["x"], u["y"])
         self.move_and_open_menu(s, u, src)
         self.choose("Staff")
         self.run(20)
         _, slots, _ = self.until(self.menu, "the staff list")
-        match = [i for i in slots if not staff or names[i].lower() == staff.lower()]
-        if not match:
-            raise ActionError(f"{staff} cannot be used from {src}")
-        self.choose(slot=match[0])
-        self.pick_target(lambda x, y, uid: uid == t["id"] or (x, y) == (t["x"], t["y"]), t["tag"])
+        if slot not in slots:
+            raise ActionError(f"{item['name']} cannot be used from {src}")
+        self.choose(slot=slot)
+        self.run(30)
+        if t:
+            self.pick_target(lambda x, y, uid: uid == t["id"] or (x, y) == (t["x"], t["y"]), t["tag"])
+        elif kind == UNLOCK:
+            self.pick_target(lambda x, y, uid: tile is None or (x, y) == tile, f"door {tile}")
+        if kind in (WARP, TORCH):  # then a free map cursor for the destination
+            self.run(40)
+            self.goto(*to)
+            self.emu.press("A", 30)
+        if kind == HAMMERNE:
+            self.run(30)
+            self.choose(slot=owned.index(repair.lower()))
         self.finish()
+        after = read_state(self.emu, self.names)
+        if after and any(v["tag"] == u["tag"] and v["items"] == u["items"] for v in after["units"]):
+            raise ActionError(f"the game refused {item['name']} (invalid target or destination)")
         return s
 
     def trade(self, ref, other, give=(), take=(), src=None):
@@ -399,7 +449,17 @@ class Game:
                      if any(lo <= abs(t[0] - e["x"]) + abs(t[1] - e["y"]) <= hi for lo, hi in ranges)]
             if spots:
                 targets[e["tag"]] = spots
-        return u, tiles, targets, self.threats(s)
+        heals = {}
+        for i in u["items"]:
+            if i["id"] not in HEALING:
+                continue
+            lo, hi = self.staff_reach(u, i["id"])
+            for o in s["units"]:
+                if o["side"] != "enemy" and o["tag"] != u["tag"] and o["hp"] < o["max_hp"]:
+                    spots = [t for t in tiles if lo <= abs(t[0] - o["x"]) + abs(t[1] - o["y"]) <= hi]
+                    if spots:
+                        heals[(i["name"], o["tag"])] = spots
+        return u, tiles, targets, self.threats(s), heals
 
     def wait(self, ref, dest=None):
         self.ready()
@@ -590,6 +650,8 @@ def changes(before, after):
             continue
         if (u["x"], u["y"]) != (v["x"], v["y"]):
             out.append(f"{tag} {u['name']} moved ({u['x']},{u['y']}) -> ({v['x']},{v['y']})")
+        if u["status"] != v["status"]:
+            out.append(f"{tag} {u['name']} status: {v['status'] or 'normal'}")
         if u["hp"] != v["hp"]:
             out.append(f"{tag} {u['name']} HP {u['hp']} -> {v['hp']}")
         if u["carrying"] != v["carrying"]:

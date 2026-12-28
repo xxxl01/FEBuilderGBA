@@ -13,6 +13,7 @@ KEYS = {k: 1 << i for i, k in enumerate("A B SELECT START RIGHT LEFT UP DOWN R L
 ARMY_SIZES = {"player": 62, "enemy": 50, "npc": 20}
 TBL_DIR = os.path.join(HERE, "..", "FEBuilderGBA", "bin", "Debug", "config", "translate")
 UNIT_SIZE = 0x48
+STATUS = {1: "poisoned", 2: "asleep", 3: "silenced", 4: "berserk"}
 PHASES = {0x00: "player", 0x40: "npc", 0x80: "enemy"}
 ACTED, DEAD, NOT_DEPLOYED, RESCUING, RESCUED = 2, 4, 8, 16, 32  # unit state bits
 
@@ -106,11 +107,11 @@ def read_units(emu, names):
                 x=struct.unpack_from("b", u, 0x10)[0], y=struct.unpack_from("b", u, 0x11)[0],
                 lv=u[8], exp=u[9], hp=u[0x13], max_hp=u[0x12],
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
-                items=[dict(name=names.item(i_), uses=n) for i_, n in items if i_],
+                items=[dict(id=i_, name=names.item(i_), uses=n) for i_, n in items if i_],
                 mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
                 tag=side[0].upper() + str(u[0x0B] & 0x3F),  # stable across deaths
-                carried_id=u[0x1B] if state & RESCUING else 0))
+                carried_id=u[0x1B] if state & RESCUING else 0, status=STATUS.get(u[0x30] & 15)))
     return units
 
 
@@ -166,7 +167,7 @@ def render(s):
     out.append("Terrain: " + "  ".join(f"{k}={'/'.join(sorted(v))}" for k, v in used.items()))
     for u in s["units"]:
         items = ", ".join(f"{i['name']}({i['uses']})" for i in u["items"]) or "-"
-        done = (f" [carrying {u['carrying']}]" if u["carrying"] else "") + (" [acted]" if u["acted"] else "")
+        done = (f" [{u['status']}]" if u["status"] else "") + (f" [carrying {u['carrying']}]" if u["carrying"] else "") + (" [acted]" if u["acted"] else "")
         out.append(f"{u['tag']:<4}{u['name']} ({u['cls']}) @({u['x']},{u['y']}) on "
                    f"{s['terrain_names'][s['terrain'][u['y']][u['x']]]} HP {u['hp']}/{u['max_hp']} Lv{u['lv']} "
                    f"Str{u['str']} Skl{u['skl']} Spd{u['spd']} Def{u['deff']} Res{u['res']} Lck{u['lck']} | {items}{done}")
@@ -182,12 +183,14 @@ def act(a, game):
     """Run a semantic command. Returns True if the game advanced and the session should be saved."""
     from actions import changes
     if a.command == "range":
-        u, tiles, targets, threats = game.range(a.unit)
+        u, tiles, targets, threats, heals = game.range(a.unit)
         print(f"{u['tag']} {u['name']} at ({u['x']},{u['y']}) can move to: " + " ".join(f"{x},{y}" for x, y in tiles))
         for tag, spots in targets.items():
             print(f"can attack {tag} from: " + " ".join(f"{x},{y}" for x, y in spots))
         if not targets:
             print("no enemy in reach this turn")
+        for (staff, tag), spots in heals.items():
+            print(f"can use {staff} on {tag} from: " + " ".join(f"{x},{y}" for x, y in spots))
         safe = [t for t in tiles if not any(t in hit for hit in threats.values())]
         print("safe from every enemy next turn: " + (" ".join(f"{x},{y}" for x, y in safe) or "none"))
         for x, y in tiles:
@@ -216,7 +219,7 @@ def act(a, game):
     elif a.command == "drop":
         before = game.drop(a.unit, a.dest, a.source)
     elif a.command == "staff":
-        before = game.staff(a.unit, a.target, a.staff, a.source)
+        before = game.staff(a.unit, a.target, a.staff, a.source, a.to, a.item)
     elif a.command == "trade":
         before = game.trade(a.unit, a.target, a.give, a.take, a.source)
     elif a.command == "end":
@@ -273,10 +276,12 @@ def main():
     p.add_argument("unit")
     p.add_argument("dest", type=tile, metavar="X,Y")
     p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
-    p = sub.add_parser("staff", help="use a staff on a unit")
+    p = sub.add_parser("staff", help="use a staff")
     p.add_argument("unit")
-    p.add_argument("target")
+    p.add_argument("target", nargs="?", help="unit (or door tile X,Y for Unlock); none for Fortify and Torch")
     p.add_argument("--staff")
+    p.add_argument("--to", type=tile, metavar="X,Y", help="destination for Warp, spot to light for Torch")
+    p.add_argument("--item", help="item to repair with Hammerne")
     p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
     p = sub.add_parser("trade", help="swap items with an adjacent ally (ends the action)")
     p.add_argument("unit")
