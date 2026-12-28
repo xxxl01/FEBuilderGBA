@@ -19,11 +19,12 @@ ACTED, DEAD, NOT_DEPLOYED, RESCUING, RESCUED = 2, 4, 8, 16, 32  # unit state bit
 
 
 class Emu:
-    def __init__(self, rom_path):
+    def __init__(self, rom_path, frameskip=0):
+        self.rom_path = rom_path
         exe = os.path.join(HERE, "gbaserv")
         if not os.path.exists(exe):
             sys.exit("build first: gcc -O2 -o gbaserv gbaserv.c -lmgba")
-        self.p = subprocess.Popen([exe, rom_path], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.p = subprocess.Popen([exe, rom_path] + ([str(frameskip)] if frameskip else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
     def cmd(self, line):
         self.p.stdin.write(line + "\n")
