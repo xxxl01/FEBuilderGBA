@@ -12,8 +12,9 @@ PROC_POOL, PROC_SIZE, PROC_COUNT = 0x02024E68, 0x6C, 64
 MAP_MOVEMENT = 0x0202E4E0                       # u8** rows, valid while a unit is selected; 0xFF = unreachable
 CONFIG_ANIMATION = 0x0202BCF0 + 0x42          # bits 1-2: 1 means battle animations are off
 BATTLE_ACTOR, BATTLE_TARGET = 0x0203A4EC, 0x0203A56C
+TARGET_SELECT_SCRIPT = 0x085B655C              # map target picker (rescue, talk, trade, drop, staves)
 # label index of the running instruction inside the E_PLAYERPHASE proc script (observed)
-IDLE, SELECTING, IN_MENU = 16, 25, 29
+IDLE, SELECTING = 16, 25
 
 
 class ActionError(Exception):
@@ -143,7 +144,10 @@ class Game:
 
     def choose(self, label=None, slot=None):
         """Pick a command by label, or a weapon/item by inventory slot."""
-        _, slots, _ = self.until(lambda: self.menu(label), f"a menu with '{label}'" if label else "the item list")
+        try:
+            _, slots, _ = self.until(lambda: self.menu(label), "a menu", 300)
+        except ActionError:
+            raise ActionError(f"the menu has no '{label}' here" if label else "no item list opened") from None
         want = self.menu(label)[0].index(label) if label else slots.index(slot)
         for _ in range(len(slots) + 2):
             if self.menu(label)[2] == want:
@@ -174,7 +178,7 @@ class Game:
             raise ActionError(f"{u['tag']} cannot end a move on {dest}; see `range {u['tag']}`")
         self.goto(*dest)
         self.emu.press("A", 10)
-        self.until(lambda: self.player_step() == IN_MENU and self.menu("Wait"), "the unit menu")
+        self.until(lambda: self.player_step() != SELECTING and self.menu("Wait"), "the unit menu")
         self.run(10)
 
     # ------------------------------------------------------------------ item data
@@ -188,6 +192,158 @@ class Game:
                 r = rom.u8(e + 0x19)
                 return r >> 4, r & 15
         return None
+
+    def pick_target(self, wanted, what):
+        """In the map target picker, cycle until wanted(x, y, unit index) is true, then confirm."""
+        def current():
+            for _, start, _, _, p in self.procs():
+                if start == TARGET_SELECT_SCRIPT:
+                    entry = struct.unpack_from("<I", p, 0x30)[0]
+                    return tuple(struct.unpack("<bbB", self.emu.read(entry, 3)))
+
+        self.until(current, "the target picker")
+        self.run(10)
+        seen = set()
+        for _ in range(40):
+            t = current()
+            if wanted(*t):
+                self.emu.press("A", 20)
+                return
+            if t in seen:
+                break
+            seen.add(t)
+            self.emu.press("RIGHT", 12)
+        raise ActionError(f"{what} is not a valid target from there")
+
+    def source_near(self, s, u, tile, lo=1, hi=1):
+        """A reachable tile at distance lo..hi of `tile`, preferring ones fewest enemies can attack."""
+        self.select(u)
+        spots = [t for t in self.reachable(s, u) if lo <= abs(t[0] - tile[0]) + abs(t[1] - tile[1]) <= hi]
+        self.emu.press("B", 30)
+        self.ready()
+        if not spots:
+            raise ActionError(f"{u['tag']} cannot get close enough to {tile} this turn")
+        danger = self.threats(s).values()
+        return min(spots, key=lambda t: (sum(t in hit for hit in danger), abs(t[0] - u["x"]) + abs(t[1] - u["y"])))
+
+    # ------------------------------------------------------------------ interactions
+    def interact(self, command, ref, other, src=None):
+        """Rescue / Talk: walk next to another unit, pick the command, then pick that unit."""
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        t = self.unit(s, other)
+        self.move_and_open_menu(s, u, src or self.source_near(s, u, (t["x"], t["y"])))
+        self.choose(command)
+        self.pick_target(lambda x, y, uid: uid == t["id"], f"{t['tag']} {t['name']}")
+        self.finish()
+        return s
+
+    def drop(self, ref, dest, src=None):
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        if not u["carrying"]:
+            raise ActionError(f"{u['tag']} is not carrying anyone")
+        self.move_and_open_menu(s, u, src or self.source_near(s, u, dest))
+        self.choose("Drop")
+        self.pick_target(lambda x, y, uid: (x, y) == dest, f"tile {dest}")
+        self.finish()
+        return s
+
+    def at_place(self, command, ref, dest=None):
+        """Visit / Chest / Door: commands the unit menu offers on (or beside) certain tiles."""
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        if dest is None:
+            kinds = {"Visit": ("Village", "House"), "Chest": ("Chest",), "Door": ("Door",)}[command]
+            places = {(x, y) for y, row in enumerate(s["terrain"]) for x, t in enumerate(row)
+                      if s["terrain_names"][t] in kinds}
+            self.select(u)
+            beside = 1 if command == "Door" else 0
+            spots = [t for t in self.reachable(s, u)
+                     if any(abs(t[0] - p[0]) + abs(t[1] - p[1]) == beside for p in places)]
+            self.emu.press("B", 30)
+            self.ready()
+            if not spots:
+                raise ActionError(f"{u['tag']} cannot reach anywhere to use {command} this turn")
+            dest = spots[0]
+        self.move_and_open_menu(s, u, dest)
+        self.choose(command)
+        self.finish()
+        return s
+
+    def staff(self, ref, target, staff=None, src=None):
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        t = self.unit(s, target)
+        names = [i["name"] for i in u["items"]]
+        if staff and staff.lower() not in [n.lower() for n in names]:
+            raise ActionError(f"{u['tag']} has no '{staff}'; items: {', '.join(names)}")
+        if src is None:  # ordinary staves reach 1; longer-range ones need --from
+            src = self.source_near(s, u, (t["x"], t["y"]))
+        self.move_and_open_menu(s, u, src)
+        self.choose("Staff")
+        self.run(20)
+        _, slots, _ = self.until(self.menu, "the staff list")
+        match = [i for i in slots if not staff or names[i].lower() == staff.lower()]
+        if not match:
+            raise ActionError(f"{staff} cannot be used from {src}")
+        self.choose(slot=match[0])
+        self.pick_target(lambda x, y, uid: uid == t["id"] or (x, y) == (t["x"], t["y"]), t["tag"])
+        self.finish()
+        return s
+
+    def trade(self, ref, other, give=(), take=(), src=None):
+        """Move items between two adjacent units, then Wait."""
+        self.ready()
+        s = self.state()
+        u = self.unit(s, ref, "player")
+        t = self.unit(s, other, "player")
+        have = [[i["name"].lower() for i in u["items"]], [i["name"].lower() for i in t["items"]]]
+        for side, wanted, who in ((0, give, u), (1, take, t)):  # check everything before touching the game
+            pool = list(have[side])
+            for name in wanted:
+                if name.lower() not in pool:
+                    raise ActionError(f"{who['tag']} has no '{name}'; items: {', '.join(have[side]) or 'none'}")
+                pool.remove(name.lower())
+        self.move_and_open_menu(s, u, src or self.source_near(s, u, (t["x"], t["y"])))
+        self.choose("Trade")
+        self.pick_target(lambda x, y, uid: uid == t["id"], f"{t['tag']} {t['name']}")
+        screen = self.until(lambda: self.trade_screen(), "the trade screen")
+        self.run(30)
+        # make room first when the receiver is full: alternate between the two directions
+        queue = [(0, n.lower()) for n in give] + [(1, n.lower()) for n in take]
+        while queue:
+            for i, (side, name) in enumerate(queue):
+                if len(have[1 - side]) < 5:
+                    break
+            else:
+                raise ActionError("both inventories are full; free a slot first")
+            queue.pop(i)
+            self.trade_cursor(side, have[side].index(name))
+            self.emu.press("A", 20)
+            self.emu.press("A", 30)
+            have[side].remove(name)
+            have[1 - side].append(name)
+        self.emu.press("B", 40)
+        self.choose("Wait")
+        self.finish()
+        return s
+
+    def trade_screen(self):
+        return next((p for name, *_, p in self.procs() if name == "GENS"), None)
+
+    def trade_cursor(self, side, row):
+        for _ in range(16):
+            p = self.trade_screen()
+            col, cur = p[0x41], p[0x42]
+            if (col, cur) == (side, row):
+                return
+            self.emu.press("RIGHT" if col < side else "LEFT" if col > side else "DOWN" if cur < row else "UP", 12)
+        raise ActionError("could not move the trade cursor")
 
     # ------------------------------------------------------------------ enemy threat
     def movement(self, s, u):
@@ -427,6 +583,8 @@ def changes(before, after):
     out = []
     for tag, u in old.items():
         v = now.get(tag)
+        if v is None and any(o["carrying"] == u["name"] for o in now.values()):
+            continue  # picked up, reported on the carrier
         if v is None:
             out.append(f"{tag} {u['name']} is gone (defeated or left the map)")
             continue
@@ -434,6 +592,9 @@ def changes(before, after):
             out.append(f"{tag} {u['name']} moved ({u['x']},{u['y']}) -> ({v['x']},{v['y']})")
         if u["hp"] != v["hp"]:
             out.append(f"{tag} {u['name']} HP {u['hp']} -> {v['hp']}")
+        if u["carrying"] != v["carrying"]:
+            out.append(f"{tag} {u['name']} " + (f"is now carrying {v['carrying']}" if v["carrying"]
+                                                 else f"put down {u['carrying']}"))
         if u["side"] == "player" and u["items"] != v["items"]:
             out.append(f"{tag} {u['name']} items: " + (", ".join(f"{i['name']}({i['uses']})" for i in v["items"]) or "-"))
         if (u["lv"], u["exp"]) != (v["lv"], v["exp"]) and u["side"] == "player":

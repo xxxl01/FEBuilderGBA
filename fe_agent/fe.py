@@ -17,7 +17,7 @@ MAP_FOG = 0x0202E4E8      # u8** rows, 0 = not visible
 ARMIES = {"player": (0x0202BE4C, 62), "enemy": (0x0202CFBC, 50), "npc": (0x0202DDCC, 20)}
 UNIT_SIZE = 0x48
 PHASES = {0x00: "player", 0x40: "npc", 0x80: "enemy"}
-ACTED, DEAD, NOT_DEPLOYED, RESCUED = 2, 4, 8, 32  # unit state bits
+ACTED, DEAD, NOT_DEPLOYED, RESCUING, RESCUED = 2, 4, 8, 16, 32  # unit state bits
 
 
 class Emu:
@@ -89,7 +89,8 @@ def read_units(emu, names):
                 items=[dict(name=names.item(i_), uses=n) for i_, n in items if i_],
                 mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
-                tag=side[0].upper() + str(u[0x0B] & 0x3F)))  # stable across deaths
+                tag=side[0].upper() + str(u[0x0B] & 0x3F),  # stable across deaths
+                carried_id=u[0x1B] if state & RESCUING else 0))
     return units
 
 
@@ -102,7 +103,10 @@ def read_state(emu, names):
         return None  # title screen etc.: RAM still holds the last map
     play = emu.read(PLAY_ST, 0x14)
     terrain = read_rows(emu, MAP_TERRAIN, w, h)
-    units = [u for u in read_units(emu, names) if not u["rescued"] and u["x"] >= 0]  # HIDDEN is also set on the selected unit
+    everyone = read_units(emu, names)
+    for u in everyone:
+        u["carrying"] = next((o["name"] for o in everyone if o["id"] == u["carried_id"]), None)
+    units = [u for u in everyone if not u["rescued"] and u["x"] >= 0]  # HIDDEN is also set on the selected unit
     if play[0x0D]:  # fog of war: only report what the player can see
         fog = read_rows(emu, MAP_FOG, w, h)
         units = [u for u in units if u["side"] == "player" or fog[u["y"]][u["x"]]]
@@ -141,7 +145,7 @@ def render(s):
     out.append("Terrain: " + "  ".join(f"{k}={'/'.join(sorted(v))}" for k, v in used.items()))
     for u in s["units"]:
         items = ", ".join(f"{i['name']}({i['uses']})" for i in u["items"]) or "-"
-        done = " [acted]" if u["acted"] else ""
+        done = (f" [carrying {u['carrying']}]" if u["carrying"] else "") + (" [acted]" if u["acted"] else "")
         out.append(f"{u['tag']:<4}{u['name']} ({u['cls']}) @({u['x']},{u['y']}) on "
                    f"{s['terrain_names'][s['terrain'][u['y']][u['x']]]} HP {u['hp']}/{u['max_hp']} Lv{u['lv']} "
                    f"Str{u['str']} Skl{u['skl']} Spd{u['spd']} Def{u['deff']} Res{u['res']} Lck{u['lck']} | {items}{done}")
@@ -184,6 +188,16 @@ def act(a, game):
         print("seized: chapter cleared" if not game.map_open() else "seized (the map is still running; check `state`)")
     elif a.command == "use":
         before = game.use(a.unit, a.item, a.at)
+    elif a.command in ("visit", "chest", "door"):
+        before = game.at_place(a.command.title(), a.unit, a.at)
+    elif a.command in ("talk", "rescue"):
+        before = game.interact(a.command.title(), a.unit, a.target, a.source)
+    elif a.command == "drop":
+        before = game.drop(a.unit, a.dest, a.source)
+    elif a.command == "staff":
+        before = game.staff(a.unit, a.target, a.staff, a.source)
+    elif a.command == "trade":
+        before = game.trade(a.unit, a.target, a.give, a.take, a.source)
     elif a.command == "end":
         before = game.end_turn()
     else:
@@ -225,6 +239,30 @@ def main():
     p.add_argument("--from", dest="source", type=tile, metavar="X,Y", help="tile to attack from")
     p.add_argument("--weapon")
     p.add_argument("--preview", action="store_true", help="show the game's battle forecast, change nothing")
+    for cmd, text in [("visit", "visit a village or house"), ("chest", "open a chest"), ("door", "open a door")]:
+        p = sub.add_parser(cmd, help=text)
+        p.add_argument("unit")
+        p.add_argument("--at", type=tile, metavar="X,Y")
+    for cmd, text in [("talk", "talk to an adjacent unit"), ("rescue", "pick up an adjacent ally")]:
+        p = sub.add_parser(cmd, help=text)
+        p.add_argument("unit")
+        p.add_argument("target")
+        p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
+    p = sub.add_parser("drop", help="put a carried unit down on a tile")
+    p.add_argument("unit")
+    p.add_argument("dest", type=tile, metavar="X,Y")
+    p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
+    p = sub.add_parser("staff", help="use a staff on a unit")
+    p.add_argument("unit")
+    p.add_argument("target")
+    p.add_argument("--staff")
+    p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
+    p = sub.add_parser("trade", help="swap items with an adjacent ally (ends the action)")
+    p.add_argument("unit")
+    p.add_argument("target")
+    p.add_argument("--give", action="append", default=[], metavar="ITEM")
+    p.add_argument("--take", action="append", default=[], metavar="ITEM")
+    p.add_argument("--from", dest="source", type=tile, metavar="X,Y")
     sub.add_parser("end", help="end your turn and play until your next one")
     p = sub.add_parser("run", help="let the game run")
     p.add_argument("frames", type=int)
@@ -248,7 +286,8 @@ def main():
         emu.cmd(f"load {a.session}")
 
     save = a.command in ("new", "press", "skip", "run")
-    if a.command in ("range", "move", "wait", "attack", "seize", "use", "end"):
+    if a.command in ("range", "move", "wait", "attack", "seize", "use", "end",
+                     "visit", "chest", "door", "talk", "rescue", "drop", "staff", "trade"):
         from actions import ActionError, Game
         try:
             save = act(a, Game(emu, names))
