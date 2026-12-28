@@ -115,6 +115,7 @@ def read_units(emu, names):
                 str=u[0x14], skl=u[0x15], spd=u[0x16], deff=u[0x17], res=u[0x18], lck=u[0x19],
                 items=[dict(id=i_, name=names.item(i_), uses=n) for i_, n in items if i_],
                 mov=names.rom.u8(cls - 0x08000000 + 0x12) + u[0x1D],
+                ranks=list(u[0x28:0x30]),
                 con=names.rom.u8(cls - 0x08000000 + 0x11) + names.rom.u8(char - 0x08000000 + 0x13) + struct.unpack_from("b", u, 0x1A)[0], cost_ptr=names.rom.u32(cls - 0x08000000 + 0x38),
                 acted=bool(state & ACTED), rescued=bool(state & RESCUED), id=u[0x0B],
                 tag=side[0].upper() + str(u[0x0B] & 0x3F),  # the slot: a later reinforcement can reuse it

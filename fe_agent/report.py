@@ -22,7 +22,7 @@ def attacks(game, s, u, tiles, threats):
     for e in (o for o in s["units"] if o["side"] == "enemy"):
         by_tiles = {}
         for item in u["items"]:
-            reach = game.weapon_range(item)
+            reach = game.can_wield(u, item) and game.weapon_range(item)
             spots = tuple(t for t in tiles if reach and reach[0] <= abs(t[0] - e["x"]) + abs(t[1] - e["y"]) <= reach[1])
             if spots and item["name"] not in by_tiles.setdefault(spots, []):
                 by_tiles[spots].append(item["name"])

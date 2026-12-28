@@ -289,6 +289,12 @@ class Game:
         r = rom.u8(e + 0x19)
         return r >> 4, r & 15
 
+    def can_wield(self, u, item):
+        """Whether the unit's weapon rank covers this weapon."""
+        e = self.names.items + item["id"] * 36
+        kind, needed = self.names.rom.u8(e + 7), self.names.rom.u8(e + 0x1C)
+        return kind >= len(u["ranks"]) or (u["ranks"][kind] > 0 and u["ranks"][kind] >= needed)
+
     def pick_target(self, wanted, what):
         """In the map target picker, cycle until wanted(x, y, unit index) is true, then confirm."""
         def current():
