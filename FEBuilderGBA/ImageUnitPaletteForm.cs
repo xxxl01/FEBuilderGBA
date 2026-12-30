@@ -29,6 +29,16 @@ namespace FEBuilderGBA
             this.InputFormRef = Init(this);
             this.InputFormRef.PostAddressListExpandsEvent += AddressListExpandsEventNoCopyP12;
             this.InputFormRef.MakeGeneralAddressListContextMenu(true);
+            DualPaletteButton = new Button
+            {
+                Name = "DualPaletteButton",
+                Text = R._(DualCavalierPaletteForm.EditorTitle),
+                Location = new Point(PaletteWriteButton.Left, PaletteOverradeALL.Top - 2),
+                Size = new Size(PaletteWriteButton.Width, 28),
+                Visible = false
+            };
+            DualPaletteButton.Click += OpenDualPalette;
+            panel1.Controls.Add(DualPaletteButton);
 
             this.PaletteZoomComboBox.SelectedIndex = 0;
             this.PaletteIndexComboBox.SelectedIndex = 0;
@@ -52,6 +62,7 @@ namespace FEBuilderGBA
             U.SetIcon(ImportButton, Properties.Resources.icon_upload);
         }
         PaletteFormRef PFR;
+        readonly Button DualPaletteButton;
 
         void SetExplain()
         {
@@ -230,7 +241,42 @@ namespace FEBuilderGBA
             uint battleAnimeID = (uint)this.X_BATTLEANIME.Value;
             uint paletteno = (uint)AddressList.SelectedIndex + 1;
             int paletteIndex = this.PaletteIndexComboBox.SelectedIndex;
+            if (DualPaletteButton != null)
+            {
+                DualPaletteButton.Visible = paletteno > 0 && paletteIndex >= 0 && paletteIndex < 4 &&
+                    FE8JDualCavalierPalette.SupportsAnimation(battleAnimeID);
+            }
             DrawSample(battleAnimeID, paletteno, paletteIndex);
+        }
+
+        void OpenDualPalette(object sender, EventArgs e)
+        {
+            if (InputFormRef.IsWriteButtonToYellow(PaletteWriteButton) || InputFormRef.IsWriteButtonToYellow(WriteButton))
+            {
+                R.ShowStopError("未書き込みの変更を保存してからパレットを開いてください。");
+                return;
+            }
+
+            uint animationId = (uint)X_BATTLEANIME.Value;
+            uint personalPalette = (uint)(AddressList.SelectedIndex + 1);
+            FE8JDualCavalierPalette dual = FE8JDualCavalierPalette.Open(animationId, personalPalette, PaletteIndexComboBox.SelectedIndex);
+            if (dual == null)
+            {
+                R.ShowStopError("騎手と馬のパレットを読み込めません。");
+                return;
+            }
+
+            int classIndex = UNITCLASS_LIST.SelectedIndex;
+            using (var editor = new DualCavalierPaletteForm(dual))
+            {
+                if (editor.ShowDialog(this) == DialogResult.OK)
+                {
+                    PFR.ClearUndoBuffer();
+                    U.ReSelectList(AddressList);
+                    U.SelectedIndexSafety(UNITCLASS_LIST, classIndex);
+                    U.ForceUpdate(X_BATTLEANIME, animationId);
+                }
+            }
         }
 
         void DrawSample(uint battleAnimeID //戦闘アニメID

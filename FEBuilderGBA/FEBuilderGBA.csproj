@@ -746,6 +746,10 @@
     <Compile Include="GrowSimulator.cs" />
     <Compile Include="ImageUtilMap.cs" />
     <Compile Include="ImageUtilOAM.cs" />
+    <Compile Include="FE8JDualCavalierPalette.cs" />
+    <Compile Include="DualCavalierPaletteForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="ItemPromotionForm.cs">
       <SubType>Form</SubType>
     </Compile>

@@ -155,3 +155,15 @@ https://github.com/FEBuilderGBA/FEBuilderGBA
 
 Installer:
 https://github.com/FEBuilderGBA/FEBuilderGBA_Installer/releases/download/ver_20200130.17.1/FEBuilderGBA_Downloader.exe
+
+### FE8J Cavalier rider and mount palettes
+
+Open an FE8J ROM with the Cavalier dual-palette patch installed. In **Character Palette**, select a
+Cavalier palette (for example, Franz at `0x55`), then click **Rider and mount palettes**.
+For generic colors, open **Battle Animations**, select a Cavalier animation and faction, and use the
+same button. The rider row edits the selected character palette or generic animation. The mount row is
+shared across the supported Cavalier animations for that character or faction.
+
+Click a swatch to preview the color on the battle frame. Use **Write palettes** to apply the palette changes
+and **Save ROM** to write the result to disk. The model uses the installed patch to detect the
+palette layout and leaves the regular FE8J and Ballista palette editors available.

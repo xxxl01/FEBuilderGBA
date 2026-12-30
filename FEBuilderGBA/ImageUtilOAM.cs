@@ -41,13 +41,18 @@ namespace FEBuilderGBA
 
         public static Bitmap DrawBattleAnime(uint showSectionData, uint showFrameData, uint sectionData, uint frameData, uint rightToLeftOAM, uint palettes)
         {
+            byte[] paletteData = LZ77.decompress(Program.ROM.Data, U.toOffset(palettes));
+            return DrawBattleAnime(showSectionData, showFrameData, sectionData, frameData, rightToLeftOAM, paletteData);
+        }
+
+        internal static Bitmap DrawBattleAnime(uint showSectionData, uint showFrameData, uint sectionData,
+            uint frameData, uint rightToLeftOAM, byte[] palettes_UZ)
+        {
             uint sectionData_offset = U.toOffset(sectionData); //int[0xC]個 ヘッダの区切りバイト 絶対値
 
-            //解凍する.
             //固定長のsectionData以外はLZ77で圧縮されている.
-            byte[] frameData_UZ = UnCompressFrame(frameData); //画像をどう切り出すかを提起したデータ
-            byte[] rightToLeftOAM_UZ = LZ77.decompress(Program.ROM.Data, U.toOffset(rightToLeftOAM)); //OAM
-            byte[] palettes_UZ = LZ77.decompress(Program.ROM.Data, U.toOffset(palettes)); //Palette
+            byte[] frameData_UZ = UnCompressFrame(frameData);
+            byte[] rightToLeftOAM_UZ = LZ77.decompress(Program.ROM.Data, U.toOffset(rightToLeftOAM));
             if (frameData_UZ.Length <= 0 || rightToLeftOAM_UZ.Length <= 0 || palettes_UZ.Length <= 0)
             {
                 return ImageUtil.BlankDummy();
@@ -157,6 +162,24 @@ namespace FEBuilderGBA
             return IsNoWeaponAnimation(frameDataStart, frameDataEnd, frameData_UZ);
         }
         
+        internal static int CountBattleAnimeFrames(uint section, uint sectionData, uint frameData)
+        {
+            byte[] frames = UnCompressFrame(frameData);
+            uint start;
+            uint end;
+            getSectionDataStartEnd(section, U.toOffset(sectionData), (uint)frames.Length, out start, out end);
+            int count = 0;
+            for (uint offset = start; offset + 3 < end; offset += 4)
+            {
+                if (frames[offset + 3] == 0x86)
+                {
+                    count++;
+                    offset += 8;
+                }
+            }
+            return count;
+        }
+
         static uint FindFrame(uint showFrameData, uint frameDataStart, uint frameDataEnd, byte[] frameData_UZ)
         {
             //frameDataは4バイトずつのデータからなり、
