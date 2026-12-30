@@ -178,6 +178,58 @@ namespace FEBuilderGBA
                 this.UndoLock = false;
             };
         }
+        void ShowLiveColorPicker(Label swatch, int paletteNumber, Func<Color, int, bool> onChangeColor, Func<Bitmap> getSampleBitmap)
+        {
+            Color original = swatch.BackColor;
+            int colorIndex = paletteNumber - 1;
+            Bitmap sample = getSampleBitmap();
+            Color originalPreview = sample == null ? original : sample.Palette.Entries[colorIndex];
+
+            using (PaletteColorPickerForm picker = new PaletteColorPickerForm(paletteNumber, original))
+            {
+                int initialColor = picker.SelectedColor.ToArgb();
+                bool previewed = false;
+                picker.PreviewChanged += color =>
+                {
+                    previewed = true;
+                    onChangeColor(color, colorIndex);
+                };
+                picker.StartPosition = FormStartPosition.Manual;
+                picker.Load += (sender, e) =>
+                {
+                    Rectangle workArea = Screen.FromControl(swatch).WorkingArea;
+                    int x = SelfForm.Bounds.Left + 16;
+                    int y = swatch.PointToScreen(Point.Empty).Y - picker.Height - 10;
+                    picker.Location = new Point(
+                        Math.Max(workArea.Left, Math.Min(x, workArea.Right - picker.Width)),
+                        Math.Max(workArea.Top, Math.Min(y, workArea.Bottom - picker.Height)));
+                };
+
+                DialogResult result = picker.ShowDialog(SelfForm);
+                Color selected = picker.SelectedColor;
+                if (result != DialogResult.OK || selected.ToArgb() == initialColor)
+                {
+                    if (previewed)
+                    {
+                        onChangeColor(originalPreview, colorIndex);
+                    }
+                    return;
+                }
+
+                PushUndo();
+                this.UndoLock = true;
+                try
+                {
+                    FindNUD("R", paletteNumber).Value = selected.R;
+                    FindNUD("G", paletteNumber).Value = selected.G;
+                    FindNUD("B", paletteNumber).Value = selected.B;
+                }
+                finally
+                {
+                    this.UndoLock = false;
+                }
+            }
+        }
         EventHandler Label_ColorSwap(Label obj, int paletteno)
         {
             return (sender, e) =>
@@ -310,7 +362,7 @@ namespace FEBuilderGBA
         }
 
 
-        public void MakePaletteUI(Func<Color, int, bool> onChangeColor, Func<Bitmap> getSampleBitmap)
+        public void MakePaletteUI(Func<Color, int, bool> onChangeColor, Func<Bitmap> getSampleBitmap, bool liveColorPicker = false)
         {
             for (int paletteno = 1; paletteno <= 16; paletteno++)
             {
@@ -319,7 +371,21 @@ namespace FEBuilderGBA
                 NumericUpDown g = FindNUD("G", paletteno);
                 NumericUpDown b = FindNUD("B", paletteno);
 
-                p.MouseClick += Label_MouseClickEvent(p, paletteno);
+                if (liveColorPicker)
+                {
+                    int paletteNumber = paletteno;
+                    p.MouseClick += (sender, e) =>
+                    {
+                        if (e.Button == MouseButtons.Left)
+                        {
+                            ShowLiveColorPicker(p, paletteNumber, onChangeColor, getSampleBitmap);
+                        }
+                    };
+                }
+                else
+                {
+                    p.MouseClick += Label_MouseClickEvent(p, paletteno);
+                }
                 p.Cursor = Cursors.Hand;
 
                 ContextMenu contextMenu = new System.Windows.Forms.ContextMenu();

@@ -13864,3 +13864,35 @@ Map Skirmish Type
 :いつでも入れるかどうか
 Placement Flag
 
+:パレット色 {0}
+Palette color {0}
+
+:元の色
+Original
+
+:プレビュー色
+Preview
+
+:明るさ（黒～白）
+Darken / lighten
+
+:左右に色相、上下に彩度
+Horizontal: hue · Vertical: saturation
+
+:16進カラーコード
+Hex color value
+
+:#RRGGBB を入力
+Use #RRGGBB
+
+:画面から色を選択
+Pick from screen
+
+:画面から色を取得できませんでした。
+Could not read a color from the screen.
+
+:元に戻す
+Undo
+
+:やり直し
+Redo

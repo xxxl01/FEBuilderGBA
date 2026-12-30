@@ -33,7 +33,20 @@ namespace FEBuilderGBA
             this.PaletteZoomComboBox.SelectedIndex = 0;
             this.PaletteIndexComboBox.SelectedIndex = 0;
             this.PFR = new PaletteFormRef(this);
-            PFR.MakePaletteUI(OnChangeColor,GetSampleBitmap);
+            PFR.MakePaletteUI(OnChangeColor, GetSampleBitmap, liveColorPicker: true);
+            UNDOButton.Text = R._("元に戻す") + " (Ctrl+Z)";
+            REDOButton.Text = R._("やり直し") + " (Ctrl+Y)";
+            Disposed += (sender, e) =>
+            {
+                if (ZoomedPreview != null)
+                {
+                    ZoomedPreview.Dispose();
+                }
+                if (DrawBitmap != null)
+                {
+                    DrawBitmap.Dispose();
+                }
+            };
 
             U.SetIcon(ExportButton, Properties.Resources.icon_arrow);
             U.SetIcon(ImportButton, Properties.Resources.icon_upload);
@@ -131,6 +144,7 @@ namespace FEBuilderGBA
 
         private void AddressList_SelectedIndexChanged(object sender, EventArgs e)
         {
+            ResetPaletteHistoryIfSelectionChanged();
             uint selectindex = (uint)this.AddressList.SelectedIndex;
             MakeClassList(selectindex);
 
@@ -264,6 +278,7 @@ namespace FEBuilderGBA
                     , paletteno, showsecstion, showframe, paletteIndex);
             }
 
+            Bitmap previousBitmap = this.DrawBitmap;
             this.DrawBitmap = ImageUtil.Blank(360, 290, animeframe[0]);
             int x = 0;
             int y = 0;
@@ -279,6 +294,10 @@ namespace FEBuilderGBA
             }
 
             ReDrawBitmap();
+            if (previousBitmap != null)
+            {
+                previousBitmap.Dispose();
+            }
         }
 
         private void CLASS_LIST_SelectedIndexChanged(object sender, EventArgs e)
@@ -288,6 +307,7 @@ namespace FEBuilderGBA
             U.ForceUpdate(this.X_BATTLEANIME, battleAnimeID);
         }
         Bitmap DrawBitmap;
+        Image ZoomedPreview;
 
         private void PaletteWriteButton_Click(object sender, EventArgs e)
         {
@@ -325,15 +345,32 @@ namespace FEBuilderGBA
                 return true;
             }
             ColorPalette palette = this.DrawBitmap.Palette; //一度、値をとってからいじらないと無視される
+            if (palette.Entries[paletteno].ToArgb() == color.ToArgb())
+            {
+                return true;
+            }
             palette.Entries[paletteno] = color;
             this.DrawBitmap.Palette = palette;
-            ReDrawBitmap();
+            if (this.X_PIC.Image == this.DrawBitmap)
+            {
+                this.X_PIC.Invalidate();
+            }
+            else
+            {
+                ReDrawBitmap();
+            }
 
             return true;
         }
         void ReDrawBitmap()
         {
+            Image previousZoom = this.ZoomedPreview;
             PaletteFormRef.SetScaleSampleImage(this.X_PIC,this.AutoScrollPanel, this.DrawBitmap, this.PaletteZoomComboBox.SelectedIndex);
+            this.ZoomedPreview = this.X_PIC.Image == this.DrawBitmap ? null : this.X_PIC.Image;
+            if (previousZoom != null)
+            {
+                previousZoom.Dispose();
+            }
         }
 
         private void ExportButton_Click(object sender, EventArgs e)
@@ -381,6 +418,7 @@ namespace FEBuilderGBA
 
         private void PaletteIndexComboBox_SelectedIndexChanged(object sender, EventArgs e)
         {
+            ResetPaletteHistoryIfSelectionChanged();
             PALETTE_POINTER_ValueChanged(null, null);
             PaletteOverradeALL.Visible = (PaletteIndexComboBox.SelectedIndex == 0);
         }
@@ -473,6 +511,40 @@ namespace FEBuilderGBA
         private void REDOButton_Click(object sender, EventArgs e)
         {
             PFR.RunRedo();
+        }
+
+        int UndoPaletteIndex = -1;
+        int UndoPaletteVariant = -1;
+
+        void ResetPaletteHistoryIfSelectionChanged()
+        {
+            int paletteIndex = AddressList.SelectedIndex;
+            int paletteVariant = PaletteIndexComboBox.SelectedIndex;
+            if (paletteIndex == UndoPaletteIndex && paletteVariant == UndoPaletteVariant)
+            {
+                return;
+            }
+            UndoPaletteIndex = paletteIndex;
+            UndoPaletteVariant = paletteVariant;
+            if (PFR != null)
+            {
+                PFR.ClearUndoBuffer();
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.Z))
+            {
+                PFR.RunUndo();
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.Y) || keyData == (Keys.Control | Keys.Shift | Keys.Z))
+            {
+                PFR.RunRedo();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         public static byte[] GetDefaultLZ77Palette()

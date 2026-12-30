@@ -297,6 +297,9 @@
     <Compile Include="PaletteChangeColorsForm.Designer.cs">
       <DependentUpon>PaletteChangeColorsForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="PaletteColorPickerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="PatchFilterExForm.cs">
       <SubType>Form</SubType>
     </Compile>
