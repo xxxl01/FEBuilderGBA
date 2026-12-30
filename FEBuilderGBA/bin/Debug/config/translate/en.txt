@@ -13864,3 +13864,63 @@ Map Skirmish Type
 :いつでも入れるかどうか
 Placement Flag
 
+:パレット色 {0}
+Palette color {0}
+
+:元の色
+Original
+
+:プレビュー色
+Preview
+
+:明るさ（黒～白）
+Darken / lighten
+
+:左右に色相、上下に彩度
+Horizontal: hue · Vertical: saturation
+
+:16進カラーコード
+Hex color value
+
+:#RRGGBB を入力
+Use #RRGGBB
+
+:画面から色を選択
+Pick from screen
+
+:画面から色を取得できませんでした。
+Could not read a color from the screen.
+
+:元に戻す
+Undo
+
+:やり直し
+Redo
+
+
+:騎手と馬のパレット
+Rider and mount palettes
+
+:騎手
+Rider
+
+:馬（個別）
+Mount (personal)
+
+:馬（陣営共通）
+Mount (shared by faction)
+
+:未書き込みの変更を保存してからパレットを開いてください。
+Write the pending changes before opening the palette editor.
+
+:騎手と馬のパレットを読み込めません。
+Could not read the rider and mount palettes.
+
+:通常攻撃
+Attack
+
+:表示フレーム
+Frame number
+
+:パレットを書き込む
+Write palettes

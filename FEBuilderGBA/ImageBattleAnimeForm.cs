@@ -221,23 +221,27 @@ namespace FEBuilderGBA
                 rightToLeftOAM = leftToRightOAM;
             }
 
-            Bitmap bitmap = ImageUtilOAM.DrawBattleAnime(showSectionData, showFrameData
-                , sectionData, frameData, rightToLeftOAM, palettes);
-            if (paletteIndex > 0)
-            {
-                bitmap = ImageUtil.SwapPalette(bitmap, paletteIndex);
-            }
+            uint selectedAnimation = (uint)(N_AddressList.SelectedIndex + 1);
+            FE8JDualCavalierPalette dual = FE8JDualCavalierPalette.Open(selectedAnimation, 0, paletteIndex);
+            bool hasPendingData = InputFormRef.IsWriteButtonToYellow(N_WriteButton);
+            X_N_JumpPalette.Text = R._(dual == null ? "汎用色" : DualCavalierPaletteForm.EditorTitle);
 
-            bool errorOver16Anime;
-            int palette_count = ImageUtil.GetPalette16Count(bitmap);
-            if (palette_count >= 2)
+            Bitmap bitmap;
+            if (dual != null && !hasPendingData)
             {
-                errorOver16Anime = true;
+                bitmap = dual.Draw(showSectionData, showFrameData, ShowDirectionComboBox.SelectedIndex == 1);
             }
             else
             {
-                errorOver16Anime = false;
+                bitmap = ImageUtilOAM.DrawBattleAnime(showSectionData, showFrameData,
+                    sectionData, frameData, rightToLeftOAM, palettes);
+                if (paletteIndex > 0)
+                {
+                    bitmap = ImageUtil.SwapPalette(bitmap, paletteIndex);
+                }
             }
+
+            bool errorOver16Anime = (dual == null || hasPendingData) && ImageUtil.GetPalette16Count(bitmap) >= 2;
             UpdateLZ77Info(errorOver16Anime);
 
             X_B_ANIME_PIC2.Image = bitmap;
@@ -258,33 +262,36 @@ namespace FEBuilderGBA
             {
                 return ImageUtil.BlankDummy();
             }
-            id = id - 1; //anime IDは 1 からスタート.
-
-            InputFormRef InputFormRef = N_Init(null);
-            uint addr = InputFormRef.IDToAddr(id);
-            if (!U.isSafetyOffset(addr))
+            FE8JDualCavalierPalette dual = FE8JDualCavalierPalette.Open(id, custompalette, showPaletteIndex);
+            Bitmap bitmap;
+            if (dual != null)
             {
-                return ImageUtil.BlankDummy();
+                bitmap = dual.Draw(showSectionData, showFrameData);
             }
-
-            uint sectionData = Program.ROM.u32(addr+12);
-            uint frameData = Program.ROM.u32(addr+16);
-            uint rightToLeftOAM = Program.ROM.u32(addr+20);
-            uint palettes = Program.ROM.u32(addr+28);
-            if (custompalette > 0)
+            else
             {
-                uint p = ImageUnitPaletteForm.GetPaletteAddr(custompalette);
-                if (U.isSafetyOffset(addr))
+                InputFormRef InputFormRef = N_Init(null);
+                uint addr = InputFormRef.IDToAddr(id - 1);
+                if (!U.isSafetyOffset(addr))
                 {
-                    palettes = p;
+                    return ImageUtil.BlankDummy();
                 }
-            }
 
-            Bitmap bitmap = ImageUtilOAM.DrawBattleAnime(showSectionData, showFrameData
-                , sectionData, frameData, rightToLeftOAM, palettes);
-            if (showPaletteIndex > 0)
-            {
-                bitmap = ImageUtil.SwapPalette(bitmap, showPaletteIndex);
+                uint sectionData = Program.ROM.u32(addr + 12);
+                uint frameData = Program.ROM.u32(addr + 16);
+                uint rightToLeftOAM = Program.ROM.u32(addr + 20);
+                uint palettes = Program.ROM.u32(addr + 28);
+                if (custompalette > 0)
+                {
+                    palettes = ImageUnitPaletteForm.GetPaletteAddr(custompalette);
+                }
+
+                bitmap = ImageUtilOAM.DrawBattleAnime(showSectionData, showFrameData,
+                    sectionData, frameData, rightToLeftOAM, palettes);
+                if (showPaletteIndex > 0)
+                {
+                    bitmap = ImageUtil.SwapPalette(bitmap, showPaletteIndex);
+                }
             }
 
             
@@ -979,6 +986,27 @@ namespace FEBuilderGBA
        }
        private void X_N_JumpPalette_Click(object sender, EventArgs e)
        {
+           uint animationId = (uint)(N_AddressList.SelectedIndex + 1);
+           int faction = ShowPaletteComboBox.SelectedIndex;
+           FE8JDualCavalierPalette dual = FE8JDualCavalierPalette.Open(animationId, 0, faction);
+           if (dual != null)
+           {
+               if (InputFormRef.IsWriteButtonToYellow(N_WriteButton))
+               {
+                   R.ShowStopError("未書き込みの変更を保存してからパレットを開いてください。");
+                   return;
+               }
+               using (var editor = new DualCavalierPaletteForm(dual))
+               {
+                   if (editor.ShowDialog(this) == DialogResult.OK)
+                   {
+                       U.ReSelectList(N_AddressList);
+                       U.SelectedIndexSafety(ShowPaletteComboBox, faction);
+                   }
+               }
+               return;
+           }
+
            ImageBattleAnimePalletForm f = (ImageBattleAnimePalletForm)InputFormRef.JumpFormLow<ImageBattleAnimePalletForm>();
            f.JumpTo((uint)N_AddressList.SelectedIndex + 1
                , (uint)N_P28.Value

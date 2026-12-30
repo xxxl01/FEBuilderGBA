@@ -14,4 +14,10 @@ FEBuilderGBA/bin/Debug/config/log/
 FEBuilderGBA/bin/x64
 FEBuilderGBA/obj
 .vs/
-!zh_cli/roms/FE8U.gba
+
+# 本地生成物
+/output/
+/FEBuilderGBA/bin/Debug/FEBuilderGBA-*.exe.config
+
+# ROM / 存档不入库；汉化构建用的 FE8U.gba 自行放到此目录
+/zh_cli/roms/*

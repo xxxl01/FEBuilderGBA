@@ -297,6 +297,9 @@
     <Compile Include="PaletteChangeColorsForm.Designer.cs">
       <DependentUpon>PaletteChangeColorsForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="PaletteColorPickerForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="PatchFilterExForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -743,6 +746,10 @@
     <Compile Include="GrowSimulator.cs" />
     <Compile Include="ImageUtilMap.cs" />
     <Compile Include="ImageUtilOAM.cs" />
+    <Compile Include="FE8JDualCavalierPalette.cs" />
+    <Compile Include="DualCavalierPaletteForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="ItemPromotionForm.cs">
       <SubType>Form</SubType>
     </Compile>
